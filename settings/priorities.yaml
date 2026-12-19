@@ -8,6 +8,7 @@ idle:
     - neo_tracker
     - eonet_globe
     - orbital
+    - space_weather
   dwell_seconds: 20
 rules:
   - when:
@@ -27,3 +28,8 @@ rules:
       state: overhead
     weight: 60
     screen: orbital
+  - when:
+      module: space_weather
+      state: storm
+    weight: 40
+    screen: space_weather

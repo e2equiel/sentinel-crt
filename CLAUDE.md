@@ -123,6 +123,7 @@ Modules are independent screens that can be displayed. Each module:
 - **neo_tracker**: Displays near-Earth object tracking data
 - **eonet_globe**: Earth Watch: NASA EONET events plus USGS earthquakes on a 3D globe (ASCII globe without OpenGL)
 - **orbital**: ISS tracker with ground track and next pass over home (SGP4, CelesTrak TLE)
+- **space_weather**: NOAA SWPC Kp, flares and solar wind around a Sun-to-Earth scene
 
 ### OpenGL renderer and UI kit
 
