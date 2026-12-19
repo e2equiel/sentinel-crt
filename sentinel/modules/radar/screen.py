@@ -17,8 +17,10 @@ from .controller import RadarController
 
 try:  # the 3D view needs the OpenGL stack (moderngl, contourpy)
     from .airspace3d import Airspace3DView
+    from . import film as radar_film
 except Exception:  # pragma: no cover - SDL-only installs
     Airspace3DView = None
+    radar_film = None
 
 COLOR_WHITE = (220, 220, 220)
 COLOR_YELLOW = (255, 255, 0)
@@ -106,6 +108,11 @@ class RadarModule(ScreenModule):
         if not controller or not self.app:
             return
 
+        if self._view3d is not None and radar_film is not None:
+            radar_film.draw(surface, self.app, controller, self._view3d, self.visible_map_rect,
+                            self.flight_panel_rect, float(self._cfg("map_latitude", 0.0)),
+                            float(self._cfg("map_longitude", 0.0)))
+            return
         if self._view3d is not None and self._view3d.ready:
             self._draw_3d_overlays(surface, controller)
         else:
@@ -142,6 +149,9 @@ class RadarModule(ScreenModule):
         self.flight_panel_rect = pygame.Rect(self.map_area_rect.right - flight_panel_width, self.map_area_rect.top, flight_panel_width, self.map_area_rect.height)
         self.visible_map_rect = pygame.Rect(self.map_area_rect.topleft, (self.flight_panel_rect.left - self.map_area_rect.left, self.map_area_rect.height))
 
+        if radar_film is not None and getattr(self.app, "gl", None) is not None and self._cfg("view", "3d") == "3d":
+            self.visible_map_rect, self.flight_panel_rect = radar_film.layout(self.app.content_rect)
+            self.map_area_rect = self.visible_map_rect
         if self.controller:
             self.controller.configure_layout(self.map_area_rect, self.visible_map_rect, self.flight_panel_rect)
 

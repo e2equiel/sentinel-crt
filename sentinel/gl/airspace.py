@@ -108,7 +108,7 @@ class AirspaceScene:
         lo, hi = float(levels.min()), float(levels.max())
         t = (levels - lo) / max(hi - lo, 1.0)
         base = np.array(_rgb(self.green), np.float32)
-        bright = np.where(is_idx, 0.95, 0.22 + 0.25 * t).astype(np.float32)
+        bright = np.where(is_idx, 0.95, 0.34 + 0.3 * t).astype(np.float32)
         col = np.empty((k, 2, 4), np.float32)
         col[:, :, :3] = (base[None, :] * bright[:, None])[:, None, :]
         col[:, :, 3] = 1.0
@@ -116,7 +116,7 @@ class AirspaceScene:
 
         # Range rings at home elevation.
         rings = []
-        dim = _rgb(self.green, 0.22)
+        dim = _rgb(self.green, 0.35)
         hy = self.y_of(self.home_elev) + 2
         for r_km in (5, 10, 15, 20):
             r = r_km * 1000.0

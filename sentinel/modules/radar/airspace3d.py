@@ -110,7 +110,7 @@ class Airspace3DView:
         scene.update_aircraft([ac for _, ac in planes], sel_cs)
 
         self.yaw += dt * 0.05
-        dist = self._dem.half_m * 1.75
+        dist = self._dem.half_m * 1.45
         home_y = scene.y_of(scene.home_elev)
         eye = np.array([math.sin(self.yaw) * dist, home_y + dist * 0.6, -math.cos(self.yaw) * dist], np.float32)
         target = np.array([0.0, home_y + 500.0, 0.0], np.float32)
@@ -121,7 +121,7 @@ class Airspace3DView:
         shift[1, 3] = 1 - (view_rect.centery / out_size[1]) * 2
         self.mvp = shift @ proj @ look_at(eye, target)
 
-        gl.begin_scene()
+        gl.begin_scene(hi=True, line_width=2.0, clip=view_rect)
         scene.render(self.mvp, eye, (dist * 0.7, dist * 1.7))
         self._planes = planes
         return True
