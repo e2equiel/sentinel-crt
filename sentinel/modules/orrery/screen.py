@@ -149,7 +149,11 @@ class OrreryModule(ScreenModule):
         t = app.section_time
         scene, panel = self._rects()
         earth = np.array(self.pos["EARTH"])
-        # planets as discs with labels
+        # planets as discs with labels that never sit on each other or on the Sun
+        placed = []
+        sun = self._screen(np.zeros(3, np.float32))
+        if sun:
+            placed.append(pygame.Rect(sun[0] - 14, sun[1] - 10, 28, 36))
         for i, n in enumerate(ORDER):
             sp = self._screen(to_gl(self.pos[n]))
             if not sp or not scene.collidepoint(sp) or kit.ease(t, 0.3 + i * 0.07, 0.2) <= 0:
@@ -158,8 +162,13 @@ class OrreryModule(ScreenModule):
             pygame.draw.circle(surface, col, sp, SIZE[n])
             if n == "SATURN":
                 pygame.draw.ellipse(surface, col, (sp[0] - 8, sp[1] - 3, 16, 6), 1)
-            kit.text(surface, n, (sp[0] + 7, sp[1] - 12), col, "xs")
-        sun = self._screen(np.zeros(3, np.float32))
+            w = kit.text_width(n, "xs")
+            for dx, dy in ((7, -12), (7, 2), (-7 - w, -12), (-7 - w, 2)):
+                rect = pygame.Rect(sp[0] + dx, sp[1] + dy, w, 12)
+                if rect.collidelist(placed) < 0 and scene.contains(rect):
+                    placed.append(rect.inflate(4, 2))
+                    kit.text(surface, n, rect.topleft, col, "xs")
+                    break
         if sun:
             kit.text(surface, "SUN", (sun[0], sun[1] + 12), kit.AMBER, "xs", "midtop")
         for name, (lon, lat) in VOYAGERS.items():
@@ -201,5 +210,9 @@ class OrreryModule(ScreenModule):
         y = kit.kv(surface, body.left, y, body.width, "AT", f"{d:.2f} AU", color, size="s")
         mars = float(np.linalg.norm(np.array(self.pos["MARS"]) - earth))
         y = kit.kv(surface, body.left, y, body.width, "MARS SIGNAL", f"{mars * AU_LIGHT_MIN:.1f} MIN", color, size="s")
+        r_e = float(np.linalg.norm(earth))
+        y = kit.kv(surface, body.left, y, body.width, "SUNLIGHT AGE", f"{r_e * AU_LIGHT_MIN:.1f} MIN", color, size="s")
+        df, nf = max(others)
+        y = kit.kv(surface, body.left, y, body.width, "FARTHEST", f"{nf} {df:.0f} AU", color, size="s")
         kit.text(surface, "UNITS AU // LIGHT ONE-WAY", (body.left, body.bottom - 12), kit.faint(color), "xs")
         app.status_line = f"CLOSEST PLANET {n} {d:.2f} AU"
