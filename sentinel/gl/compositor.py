@@ -139,7 +139,7 @@ class Compositor:
 
     # ---- present --------------------------------------------------------
     def present(self, hud: pygame.Surface, *, time: float, accent=(0, 1, 0.25),
-                gain: float = 0.9, threshold: float = 0.15):
+                gain: float = 0.0, threshold: float = 0.15):
         ctx = self.ctx
         ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
 
@@ -154,7 +154,8 @@ class Compositor:
         self._has_scene = False
 
         src = self.frame_tex
-        for i, (size, a, fa, b, fb) in enumerate(self.bloom):
+        # Bloom is off by default: the output is a real CRT, which glows by itself.
+        for i, (size, a, fa, b, fb) in enumerate(self.bloom if gain > 0 else ()):
             fa.use()
             ctx.viewport = (0, 0, *size)
             src.use(0)

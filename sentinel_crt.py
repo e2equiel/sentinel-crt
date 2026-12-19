@@ -314,7 +314,7 @@ class SentinelApp:
         if gl is not None:
             accent = tuple(c / 255.0 for c in self.current_theme_color)
             gl.compositor.present(self.screen, time=gl.time, accent=accent,
-                                  gain=float(self.core_settings.get("bloom_gain", 0.9)))
+                                  gain=float(self.core_settings.get("bloom_gain", 0.0)))
             if gl.compositor.trans < 1.0:
                 gl.compositor.trans += 1.0 / max(self.core_settings.get("fps", 30) * 0.7, 1)
         pygame.display.flip()

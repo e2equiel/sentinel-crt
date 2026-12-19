@@ -15,6 +15,11 @@ from sentinel.utils.geo import deg2num
 
 from .controller import RadarController
 
+try:  # the 3D view needs the OpenGL stack (moderngl, contourpy)
+    from .airspace3d import Airspace3DView
+except Exception:  # pragma: no cover - SDL-only installs
+    Airspace3DView = None
+
 COLOR_WHITE = (220, 220, 220)
 COLOR_YELLOW = (255, 255, 0)
 COLOR_RING = (0, 255, 65, 70)
@@ -31,6 +36,8 @@ class RadarModule(ScreenModule):
         self.visible_map_rect = pygame.Rect(0, 0, 1, 1)
         self.flight_panel_rect = pygame.Rect(0, 0, 1, 1)
         self._last_state_flights = 0
+        self._view3d = None
+        self._last_dt = 0.0
 
     # ------------------------------------------------------------------ lifecycle
     def on_load(self) -> None:
@@ -43,7 +50,15 @@ class RadarModule(ScreenModule):
             self._subscriptions = [
                 ("services.mqtt.flights", bus.subscribe("services.mqtt.flights", self._handle_flights)),
             ]
-        threading.Thread(target=self.controller.update_map_tiles, daemon=True).start()
+        if getattr(self.app, "gl", None) is not None and Airspace3DView and self._cfg("view", "3d") == "3d":
+            self._view3d = Airspace3DView(
+                float(self._cfg("map_latitude", 0.0)),
+                float(self._cfg("map_longitude", 0.0)),
+                float(self._cfg("map_radius_m", 15000)),
+                dict(self.app.theme_colors),
+            )
+        else:
+            threading.Thread(target=self.controller.update_map_tiles, daemon=True).start()
 
     def on_unload(self) -> None:
         bus = getattr(self.app, "event_bus", None)
@@ -58,7 +73,7 @@ class RadarModule(ScreenModule):
     def on_show(self) -> None:
         if self.app:
             self.app.header_title_text = "S.E.N.T.I.N.E.L. // RADAR"
-        if self.controller:
+        if self.controller and self._view3d is None:
             threading.Thread(target=self.controller.update_map_tiles, daemon=True).start()
 
     # ------------------------------------------------------------------ event handlers
@@ -66,9 +81,12 @@ class RadarModule(ScreenModule):
         if not self.controller:
             return
         self.controller.handle_flights(payload)
+        if self._view3d is not None:
+            self._view3d.update_flights(self.controller.active_flights)
 
     # ------------------------------------------------------------------ runtime
     def update(self, dt: float) -> None:
+        self._last_dt = dt
         if not self.controller or not self.app:
             return
         flights = self.controller.active_flights
@@ -87,8 +105,21 @@ class RadarModule(ScreenModule):
         if not controller or not self.app:
             return
 
-        self._draw_map(surface, controller)
+        if self._view3d is not None and self._view3d.ready:
+            self._draw_3d_overlays(surface, controller)
+        else:
+            self._draw_map(surface, controller)
         self._draw_flight_info_panel(surface, controller)
+
+    def render_gl(self, gl) -> bool:  # pragma: no cover - OpenGL rendering
+        view, controller = self._view3d, self.controller
+        if view is None or controller is None:
+            return False
+        flights = {str(f.get("id") or f.get("callsign")): f for f in controller.active_flights}
+        closest = controller.closest_flight
+        selected = str(closest.get("id") or closest.get("callsign")) if closest else None
+        out_size = (config.CONFIG["screen_width"], config.CONFIG["screen_height"])
+        return view.render_gl(gl, flights, selected, self.visible_map_rect, out_size, self._last_dt)
 
     # ------------------------------------------------------------------ layout
     def _setup_layout(self) -> None:
@@ -130,6 +161,37 @@ class RadarModule(ScreenModule):
             placeholder = self.app.font_medium.render(map_status, True, self.app.current_theme_color)
             surface.blit(placeholder, placeholder.get_rect(center=self.map_area_rect.center))
         pygame.draw.rect(surface, self.app.current_theme_color, self.map_area_rect, 2)
+
+    def _draw_3d_overlays(self, surface: pygame.Surface, controller: RadarController) -> None:
+        view = self._view3d
+        app = self.app
+        color = app.current_theme_color
+        out_size = surface.get_size()
+        closest = controller.closest_flight
+        closest_id = str(closest.get("id") or closest.get("callsign")) if closest else None
+
+        home = view.home_screen(out_size)
+        if home and self.visible_map_rect.collidepoint(home):
+            label = app.font_tiny.render("HOME", False, (220, 255, 225))
+            surface.blit(label, label.get_rect(midtop=(home[0], home[1] + 6)))
+
+        for fid, pos, ac in view.labels(out_size):
+            if not self.visible_map_rect.collidepoint(pos):
+                continue
+            col = COLOR_WHITE if fid == closest_id else COLOR_YELLOW
+            alt = f"{int(ac.alt_ft / 100):03d} {int(ac.gs_kt)}"
+            surface.blit(app.font_tiny.render(ac.callsign.upper(), False, col), (pos[0] + 8, pos[1] - 14))
+            surface.blit(app.font_tiny.render(alt, False, col), (pos[0] + 8, pos[1] - 3))
+            if fid == closest_id:
+                pygame.draw.rect(surface, col, (pos[0] - 9, pos[1] - 9, 18, 18), 1)
+
+        if not view.labels(out_size) and not controller.active_flights:
+            msg = app.font_small.render("> AIRSPACE CLEAR", False, color)
+            surface.blit(msg, (self.visible_map_rect.left + 10, self.visible_map_rect.bottom - 24))
+        scene = view.scene
+        info = f"VERT x{scene.exag:g}  CI {scene.contour_interval:g}M  R {view.half_m / 1000:.0f}KM"
+        surface.blit(app.font_tiny.render(info, False, color), (self.visible_map_rect.left + 10, self.visible_map_rect.top + 8))
+        pygame.draw.rect(surface, color, self.map_area_rect, 2)
 
     def _draw_map_overlays(self, surface: pygame.Surface, controller: RadarController) -> None:
         home_lat = self._cfg("map_latitude", 0.0)
