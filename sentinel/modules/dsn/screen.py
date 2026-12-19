@@ -51,6 +51,10 @@ REGIME = {
 }
 
 
+SHORT_REGIME = {"MARS SURFACE": "MARS SFC", "DEEP SPACE": "DEEP SPC", "KUIPER BELT": "KUIPER", "LUNAR ORBIT": "MOON ORB",
+                "JUPITER ORBIT": "JUPITER", "ASTEROID BELT": "ASTEROID", "MARS ORBIT": "MARS ORB"}
+
+
 def regime(craft: str) -> str:
     return REGIME.get(craft, ("DEEP SPACE", 0))[0]
 
@@ -299,6 +303,10 @@ class DsnModule(ScreenModule):
         # ---- link table grouped by complex
         body = kit.panel(surface, panel, "ACTIVE LINKS", color, t, code=f"{len(links)} DISHES")
         y = body.top
+        for label, x, anchor in (("#", body.left + 2, "topleft"), ("CRAFT", body.left + 22, "topleft"),
+                                 ("DOWN B/S", body.left + 72, "topleft"), ("TARGET", body.right, "topright")):
+            kit.text(surface, label, (x, y), kit.faint(color), "xs", anchor)
+        y += 15
         row = 0
         for code, (name, _, _) in STATIONS.items():
             ls = sorted((l for l in links if l["station"] == code), key=lambda l: -effective_range(l))
@@ -306,16 +314,19 @@ class DsnModule(ScreenModule):
                 break
             kit.text(surface, name, (body.left, y), kit.AMBER, "s")
             kit.text(surface, f"{len(ls)}", (body.right, y), kit.dim(color), "s", "topright")
-            y += 16
+            y += 17
             for l in ls:
                 if y > body.bottom - 26 or kit.ease(t, 0.2 + row * 0.05, 0.15) <= 0:
                     break
                 row += 1
-                arrows = ("^" if l["up"] else " ") + ("v" if l["down"] else " ")
-                kit.text(surface, f"{l['dish'][-2:]} {arrows} {l['craft'][:7]}", (body.left + 4, y), kit.INK, "xs")
-                kit.text(surface, fmt_range(l["range"]) if l["range"] > 0 else regime(l["craft"])[:12], (body.right, y), color, "xs", "topright")
-                kit.text(surface, f"{l['band']}-BAND {fmt_rate(l['rate'])}" if l["band"] else fmt_rate(l["rate"]),
-                         (body.left + 22, y + 11), kit.dim(color), "xs")
-                y += 24
+                # one line per dish: number, craft, band and rate, where it is
+                kit.text(surface, l["dish"][-2:], (body.left + 2, y), kit.dim(color), "xs")
+                kit.text(surface, l["craft"][:6], (body.left + 22, y), kit.INK, "xs")
+                rate = fmt_rate(l["rate"]).replace("B/S", "").strip() if l["rate"] else ""
+                kit.text(surface, f"{l['band']} {rate}".strip() if l["band"] else "CARRIER", (body.left + 72, y),
+                         color if l["down"] else kit.dim(color), "xs")
+                where = fmt_range(l["range"]) if l["range"] > 0 else regime(l["craft"])
+                kit.text(surface, SHORT_REGIME.get(where, where)[:9], (body.right, y), kit.dim(color), "xs", "topright")
+                y += 14
             y += 4
         app.status_line = f"{len({l['craft'] for l in links})} CRAFT IN CONTACT // FARTHEST {far['craft']}"
