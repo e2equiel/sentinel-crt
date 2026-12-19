@@ -71,13 +71,18 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "orbital": {
+        "module": "sentinel.modules.orbital:OrbitalModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 
 DEFAULT_PRIORITIES = {
     "timeout_seconds": 15,
     "idle": {
-        "cycle": ["camera", "neo_tracker", "eonet_globe"],
+        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital"],
         "dwell_seconds": 20,
     },
     "rules": [
@@ -90,6 +95,11 @@ DEFAULT_PRIORITIES = {
             "when": {"module": "radar", "state": "air-traffic"},
             "weight": 80,
             "screen": "radar",
+        },
+        {
+            "when": {"module": "orbital", "state": "overhead"},
+            "weight": 60,
+            "screen": "orbital",
         },
     ],
 }
