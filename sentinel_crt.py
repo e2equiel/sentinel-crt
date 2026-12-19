@@ -14,6 +14,7 @@ import config
 from sentinel.config import load_configuration
 from sentinel.core import EventBus, ModuleManager, ServiceManager
 from sentinel.ui import draw_diagonal_pattern
+from sentinel.ui.chrome import Chrome
 
 # --- Constants ---
 COLOR_BLACK = (0, 0, 0)
@@ -110,9 +111,21 @@ class SentinelApp:
 
         self.event_bus.subscribe("system.restart", self._handle_restart_event)
         self.event_bus.subscribe("ui.alert", self._handle_alert_event)
+        self.status_line = ""
+        self.chrome = Chrome(self)
 
         self.module_manager = self._initialize_modules()
         self.service_manager.start_all()
+
+    @property
+    def content_rect(self) -> pygame.Rect:
+        """Area modules draw in: inside the CRT-safe area, between header and footer."""
+        return self.chrome.content_rect
+
+    @property
+    def section_time(self) -> float:
+        """Seconds since the current screen appeared; drives intro animations."""
+        return self.chrome.section_time()
 
     # ------------------------------------------------------------------ setup helpers
     def _initialize_modules(self) -> ModuleManager:
@@ -309,7 +322,10 @@ class SentinelApp:
             self._draw_placeholder()
 
         if config.CONFIG.get('show_header', True):
-            self.draw_header()
+            if self.core_settings.get("ui_style", "film") == "classic":
+                self.draw_header()
+            else:
+                self.chrome.draw(self.screen)
 
         if gl is not None:
             accent = tuple(c / 255.0 for c in self.current_theme_color)

@@ -14,6 +14,11 @@ from sentinel.modules.common import draw_dashed_line
 from .ascii_globe import ASCIIGlobe
 from .tracker import EONETTracker
 
+try:
+    from .film import EonetView
+except Exception:  # pragma: no cover - SDL-only installs without the GL stack
+    EonetView = None
+
 COLOR_WHITE = (220, 220, 220)
 COLOR_YELLOW = (255, 255, 0)
 
@@ -26,11 +31,17 @@ class EONETGlobeModule(ScreenModule):
         self._ascii_globe: Optional[ASCIIGlobe] = None
         self._tracker: Optional[EONETTracker] = None
         self._globe_rotation_angle = 0.0
+        self._view = None
 
     def on_load(self) -> None:
         if not self.app:
             return
         screen = self.app.screen
+        self._tracker = EONETTracker()
+        self._tracker.start_periodic_fetch(interval_hours=1)
+        if getattr(self.app, "gl", None) is not None and EonetView is not None:
+            self._view = EonetView()
+            return
         center = (screen.get_width() * 0.6, screen.get_height() / 2 + 20)
         radius = 160
         self._ascii_globe = ASCIIGlobe(
@@ -39,8 +50,6 @@ class EONETGlobeModule(ScreenModule):
             radius,
             center,
         )
-        self._tracker = EONETTracker()
-        self._tracker.start_periodic_fetch(interval_hours=1)
 
     def on_show(self) -> None:
         if self.app:
@@ -52,6 +61,9 @@ class EONETGlobeModule(ScreenModule):
 
     def render(self, surface: pygame.Surface) -> None:  # pragma: no cover - Pygame rendering
         app = self.app
+        if app is not None and self._view is not None and self._tracker is not None:
+            self._view.render_hud(surface, self._tracker.get_events(), app)
+            return
         if app is None or self._ascii_globe is None or self._tracker is None:
             return
 
@@ -92,7 +104,19 @@ class EONETGlobeModule(ScreenModule):
 
         self._draw_eonet_hud(surface, events or [])
 
+    def render_gl(self, gl) -> bool:  # pragma: no cover - OpenGL rendering
+        if self._view is None or self._tracker is None or self.app is None:
+            return False
+        surface = self.app.screen
+        cr = self.app.content_rect
+        rect = pygame.Rect(cr.left + 236, cr.top, cr.width - 236, cr.height - 60)
+        return self._view.render_gl(gl, self._tracker.get_events(), self.app.current_theme_color,
+                                    rect, surface.get_size())
+
     def update(self, dt: float) -> None:
+        if self._view is not None and self.active and self._tracker is not None:
+            self._view.update(dt, self._tracker.get_events())
+            return
         if self._ascii_globe is None or not self.active:
             return  # the globe projection is expensive; skip it while hidden
         self._globe_rotation_angle = (self._globe_rotation_angle + 0.008) % (2 * math.pi)

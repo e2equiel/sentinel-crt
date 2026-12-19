@@ -34,8 +34,8 @@ class GLContext:
         w, h = self.compositor.render_size
         return w / h
 
-    def begin_scene(self):
-        self.compositor.begin_scene()
+    def begin_scene(self, hi: bool = False, line_width: float = 1.0):
+        self.compositor.begin_scene(hi=hi, line_width=line_width)
 
     def program(self, vs: str, fs: str) -> moderngl.Program:
         return program(self.ctx, vs, fs)

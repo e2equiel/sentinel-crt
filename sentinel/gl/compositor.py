@@ -101,6 +101,10 @@ class Compositor:
 
         self.scene_tex = tex(self.render_size)
         self.scene_fbo = ctx.framebuffer([self.scene_tex], ctx.depth_renderbuffer(self.render_size))
+        # Full-resolution target for crisp line art (globes, video).
+        self.scene_hi_tex = tex(self.out_size)
+        self.scene_hi_fbo = ctx.framebuffer([self.scene_hi_tex], ctx.depth_renderbuffer(self.out_size))
+        self._scene_src = self.scene_tex
         self.hud_tex = tex(self.out_size, moderngl.NEAREST)
         self.frame_tex = tex(self.out_size)
         self.frame_fbo = ctx.framebuffer([self.frame_tex])
@@ -125,12 +129,22 @@ class Compositor:
         self.trans = 1.0
 
     # ---- scene ----------------------------------------------------------
-    def begin_scene(self):
-        """Bind the low-res 3D target; call before a module draws its 3D layer."""
-        self.scene_fbo.use()
-        self.ctx.viewport = (0, 0, *self.render_size)  # after use(): use() resets it
+    def begin_scene(self, hi: bool = False, line_width: float = 1.0):
+        """Bind a 3D target; call before a module draws its 3D layer.
+
+        ``hi=False`` renders at the reduced render size (cheap fill, chunky
+        lines once upscaled); ``hi=True`` renders at output resolution.
+        """
+        fbo, size = (self.scene_hi_fbo, self.out_size) if hi else (self.scene_fbo, self.render_size)
+        self._scene_src = self.scene_hi_tex if hi else self.scene_tex
+        fbo.use()
+        self.ctx.viewport = (0, 0, *size)  # after use(): use() resets it
         self.ctx.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
         self.ctx.enable(moderngl.DEPTH_TEST)
+        try:
+            self.ctx.line_width = line_width
+        except Exception:
+            pass
         self._has_scene = True
 
     def snapshot(self):
@@ -146,7 +160,7 @@ class Compositor:
         self.hud_tex.write(pygame.image.tobytes(hud, "RGBA"))
         self.frame_fbo.use()
         ctx.viewport = (0, 0, *self.out_size)
-        self.scene_tex.use(0)
+        self._scene_src.use(0)
         self.hud_tex.use(1)
         self.p_layer["scene"], self.p_layer["hud"] = 0, 1
         self.p_layer["has_scene"] = 1.0 if self._has_scene else 0.0
