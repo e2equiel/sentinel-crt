@@ -42,10 +42,17 @@ def scale(color: Color, k: float) -> Color:
     return (int(color[0] * k), int(color[1] * k), int(color[2] * k))
 
 
+_SHADES: "dict[tuple, Color]" = {}
+
+
 def _lift(color: Color, k: float, floor: int) -> Color:
     """Darker shade that keeps luminance: composite video carries detail only in luma,
-    so a plain scaled-down green turns to mush on the CRT."""
-    return tuple(min(255, int(c * k + floor)) for c in color)  # type: ignore[return-value]
+    so a plain scaled-down green turns to mush on the CRT. Cached: HUDs ask thousands of times a frame."""
+    key = (color[0], color[1], color[2], k)
+    out = _SHADES.get(key)
+    if out is None:
+        out = _SHADES[key] = tuple(min(255, int(c * k + floor)) for c in color[:3])  # type: ignore[assignment]
+    return out
 
 
 def dim(color: Color) -> Color:
@@ -101,8 +108,17 @@ def text(surface: pygame.Surface, s: str, pos, color: Color, size="s", anchor="t
     return r
 
 
+_WIDTHS: "dict[tuple, int]" = {}
+
+
 def text_width(s: str, size="s") -> int:
-    return font(size).size(s)[0]
+    key = (s, size)
+    w = _WIDTHS.get(key)
+    if w is None:
+        if len(_WIDTHS) > 4000:
+            _WIDTHS.clear()
+        w = _WIDTHS[key] = font(size).size(s)[0]
+    return w
 
 
 # ---------------------------------------------------------------- frames

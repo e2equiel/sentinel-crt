@@ -110,9 +110,11 @@ class OrreryModule(ScreenModule):
         b.chunks.append(self._static)
         b.count += len(self._static)
         # Sun: small wireframe sphere
-        a = np.linspace(0, 2 * np.pi, 25)
-        for la in (-0.6, 0.0, 0.6):
-            ring = np.stack([np.cos(a) * math.cos(la), np.full_like(a, math.sin(la)), np.sin(a) * math.cos(la)], 1) * 0.22
+        if getattr(self, "_sun_rings", None) is None:
+            a = np.linspace(0, 2 * np.pi, 25)
+            self._sun_rings = [np.stack([np.cos(a) * math.cos(la), np.full_like(a, math.sin(la)), np.sin(a) * math.cos(la)], 1) * 0.22
+                               for la in (-0.6, 0.0, 0.6)]
+        for ring in self._sun_rings:
             b.polyline(ring, amber)
         for k in range(4):
             lo = t * 0.2 + k * math.pi / 4
