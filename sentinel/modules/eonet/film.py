@@ -131,24 +131,32 @@ class EonetView:
         ev = self.located(events)
         t = time.monotonic()
 
-        batch = LineBatch()
         c = [v / 255 for v in color]
         amber = [v / 255 for v in kit.AMBER]
-        for i, (e, lat, lon) in enumerate(ev):
-            sel = i == self.sel
-            col = amber if sel else c
-            mag = e.get("magnitude")
-            if mag:  # earthquakes: concentric rings sized by magnitude
-                rr = 2.2 + max(0.0, mag - 4.0) * 1.6
-                batch.surface_circle(lat, lon, rr, col, n=20)
-                batch.surface_circle(lat, lon, rr * 0.5, col, n=12)
-                continue
-            batch.surface_circle(lat, lon, 2.6 if sel else 1.8, col, n=16)
-            if sel:
-                phase = (t * 0.8) % 1.0
-                batch.surface_circle(lat, lon, 2 + 9 * phase, [v * (1 - phase) for v in amber], n=40)
-                p = xyz(lat, lon, 1.0)
-                batch.seg(p, xyz(lat, lon, 1.18), amber)
+        # markers sit still on the globe: rebuild them only when the events, selection or colour change
+        key = (tuple((round(lat, 3), round(lon, 3), e.get("magnitude")) for e, lat, lon in ev), self.sel, tuple(color))
+        if key != getattr(self, "_marker_key", None):
+            static = LineBatch()
+            for i, (e, lat, lon) in enumerate(ev):
+                sel = i == self.sel
+                col = amber if sel else c
+                mag = e.get("magnitude")
+                if mag:  # earthquakes: concentric rings sized by magnitude
+                    rr = 2.2 + max(0.0, mag - 4.0) * 1.6
+                    static.surface_circle(lat, lon, rr, col, n=20)
+                    static.surface_circle(lat, lon, rr * 0.5, col, n=12)
+                    continue
+                static.surface_circle(lat, lon, 2.6 if sel else 1.8, col, n=16)
+                if sel:
+                    static.seg(xyz(lat, lon, 1.0), xyz(lat, lon, 1.18), amber)
+            self._marker_key = key
+            self._markers = (list(static.chunks), static.count)
+        batch = LineBatch()
+        batch.chunks, batch.count = list(self._markers[0]), self._markers[1]
+        if ev and not ev[self.sel][0].get("magnitude"):
+            _, lat, lon = ev[self.sel]
+            phase = (t * 0.8) % 1.0
+            batch.surface_circle(lat, lon, 2 + 9 * phase, [v * (1 - phase) for v in amber], n=40)
 
         self.model = facing_rotation(self.view_lat, self.view_lon)
         dist = camera_distance(min(rect.height, rect.width) * 0.46, out_size[1], 36)
