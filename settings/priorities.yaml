@@ -14,6 +14,7 @@ idle:
     - launch
     - watch
     - pulse
+    - dsn
   dwell_seconds: 20
 rules:
   - when:

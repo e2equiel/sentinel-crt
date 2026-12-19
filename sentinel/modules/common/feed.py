@@ -25,12 +25,14 @@ class Feed:
 
     def __init__(self, name: str, url: str | Callable[[], str], interval: float,
                  parse: Callable[[Any], Any] = lambda x: x, timeout: float = 15.0,
-                 min_cache_age: float = 0.0, prepare: Callable[[Any], Any] = lambda x: x):
+                 min_cache_age: float = 0.0, prepare: Callable[[Any], Any] = lambda x: x,
+                 text: bool = False):
         self.name = name
         self.url = url
         self.interval = interval
         self.parse = parse
         self.prepare = prepare
+        self.text = text  # keep the body as a string (XML feeds) instead of decoding JSON
         self.timeout = timeout
         self.data: Any = None
         self.updated = 0.0
@@ -53,7 +55,7 @@ class Feed:
         try:
             r = requests.get(url, timeout=self.timeout, headers={"User-Agent": USER_AGENT})
             r.raise_for_status()
-            raw = self.prepare(r.json())
+            raw = self.prepare(r.text if self.text else r.json())
             self.data = self.parse(raw)
             self.updated = time.time()
             self.error = None

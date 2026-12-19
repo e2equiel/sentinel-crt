@@ -111,13 +111,18 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "dsn": {
+        "module": "sentinel.modules.dsn:DsnModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 
 DEFAULT_PRIORITIES = {
     "timeout_seconds": 15,
     "idle": {
-        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky", "launch", "watch", "pulse"],
+        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky", "launch", "watch", "pulse", "dsn"],
         "dwell_seconds": 20,
     },
     "rules": [

@@ -129,6 +129,7 @@ Modules are independent screens that can be displayed. Each module:
 - **launch**: upcoming orbital launches on a globe with countdown (The Space Devs)
 - **watch**: 24 h Frigate activity matrix, object tally and event log (snapshots only from allowed cameras)
 - **pulse**: Argentine dollar quotes, country risk, CPI and crypto
+- **dsn**: NASA Deep Space Network live links drawn as beams from the three complexes
 - **home**: Home Assistant blueprint of the house (rooms, climate, lights, motion); needs a token in settings/modules/home.yaml
 
 ### OpenGL renderer and UI kit
