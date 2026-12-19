@@ -67,6 +67,17 @@ def main():
     names = args.modules or list(app.module_manager.modules.keys())
     radar_cfg = getattr(app.module_manager.modules.get("radar"), "config", {}) or {}
     try:
+        if "boot" in names:
+            names.remove("boot")
+            end = time.time() + 5.2
+            while time.time() < end and app.running:
+                app.clock.tick(30)
+                app.handle_events()
+                app.update(0.033)
+                app.draw()
+            save_frame(app, out / "boot.png")
+            print("saved", out / "boot.png")
+        app.boot = None
         for name in names:
             app.module_manager.set_active(name)
             end = time.time() + args.seconds

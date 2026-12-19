@@ -14,6 +14,7 @@ import config
 from sentinel.config import load_configuration
 from sentinel.core import EventBus, ModuleManager, ServiceManager
 from sentinel.ui import draw_diagonal_pattern
+from sentinel.ui.boot import BootSequence
 from sentinel.ui.chrome import Chrome
 
 # --- Constants ---
@@ -113,6 +114,7 @@ class SentinelApp:
         self.event_bus.subscribe("ui.alert", self._handle_alert_event)
         self.status_line = ""
         self.chrome = Chrome(self)
+        self.boot = BootSequence(self) if self.core_settings.get("boot_sequence", True) else None
 
         self.module_manager = self._initialize_modules()
         self.service_manager.start_all()
@@ -301,6 +303,20 @@ class SentinelApp:
         """Render the active UI screen and header to the main display surface."""
 
         gl = self.gl
+        if self.boot is not None:
+            if self.boot.draw(self.screen):
+                if gl is not None:
+                    gl.time = time.time() - self._start_time
+                    gl.compositor.present(self.screen, time=gl.time,
+                                          accent=tuple(c / 255.0 for c in self.current_theme_color))
+                pygame.display.flip()
+                return
+            self.boot = None
+            self._last_drawn_screen = None  # first screen after boot wipes in from the log
+            self.chrome.section_start = time.monotonic()
+            if gl is not None:
+                gl.compositor.snapshot()
+                gl.compositor.trans = 0.0
         has_scene = False
         if gl is not None:
             gl.time = time.time() - self._start_time
