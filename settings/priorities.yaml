@@ -12,6 +12,7 @@ idle:
     - meteo
     - sky
     - launch
+    - watch
   dwell_seconds: 20
 rules:
   - when:

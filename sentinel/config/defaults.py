@@ -96,13 +96,18 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "watch": {
+        "module": "sentinel.modules.watch:WatchModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 
 DEFAULT_PRIORITIES = {
     "timeout_seconds": 15,
     "idle": {
-        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky", "launch"],
+        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky", "launch", "watch"],
         "dwell_seconds": 20,
     },
     "rules": [
