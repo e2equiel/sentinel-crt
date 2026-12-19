@@ -121,7 +121,26 @@ Modules are independent screens that can be displayed. Each module:
 - **camera**: Displays RTSP camera feed with Frigate object detection overlays
 - **radar**: Shows air traffic on a Mapbox-based radar display
 - **neo_tracker**: Displays near-Earth object tracking data
-- **eonet_globe**: Shows Earth events on an ASCII globe visualization
+- **eonet_globe**: Earth Watch: NASA EONET events plus USGS earthquakes on a 3D globe (ASCII globe without OpenGL)
+- **orbital**: ISS tracker with ground track and next pass over home (SGP4, CelesTrak TLE)
+
+### OpenGL renderer and UI kit
+
+`sentinel_crt.py --renderer gl` (the default) opens an OpenGL window via `sentinel/gl` (moderngl; OpenGL ES 3.1 on the Pi with `SENTINEL_GL_ES=1`, set by `scripts/run_via_xinit.sh`). Each frame:
+
+1. The active module may draw a 3D layer in `render_gl(gl)` (return True). It calls `gl.begin_scene(hi=..., line_width=..., clip=rect)` first.
+2. `render(surface)` draws the 2D HUD on a transparent pygame surface.
+3. The compositor layers both, adds the scan-wipe transition between screens and presents.
+
+If OpenGL fails, the app falls back to plain SDL and modules keep their old 2D look.
+
+- `sentinel/ui/kit.py` holds the design system: fonts, colours, panels, brackets, key/value rows, meters and typewriter animations.
+- `sentinel/ui/chrome.py` draws the header and footer. It exposes `app.content_rect` (inside the CRT safe area; see `safe_margin_*` in core settings) and `app.section_time` for intro animations. Modules set `app.status_line` for the footer.
+- `sentinel/ui/boot.py` is the start-up sequence.
+
+Rules:
+- Do not imitate CRT effects (scanlines, bloom): the output goes to a real CRT.
+- Keep per-frame Python work small: on the Pi the CPU, not the GPU, is the bottleneck.
 
 ### Service System
 

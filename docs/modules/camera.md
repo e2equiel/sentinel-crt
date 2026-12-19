@@ -4,6 +4,8 @@
 
 `CameraModule` renders the Frigate camera feed, overlays detections, and manages alert levels inside the CRT interface. It listens to MQTT detections and frames delivered by the video capture service to maintain a snapshot, bounding boxes, and a zoomed viewport for objects of interest.
 
+With the OpenGL renderer (screen `01 CAMERA`) the feed is drawn on the GPU as a monochrome duotone in the theme colour (`video_grade: false` keeps the original colours), kept dim so the CRT does not bloom. The HUD adds lock-on brackets per detection, a blinking banner while an alert zone is active, a zoom inset, the last event snapshot for 30 seconds and a telemetry strip (MQTT, feed, last event, activity sparkline).
+
 ## Configuration
 
 The module relies on the core configuration loaded into `config.CONFIG`:

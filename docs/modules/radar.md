@@ -4,6 +4,8 @@
 
 `RadarModule` visualizes nearby aircraft reported over MQTT. It renders a tiled map, concentric range rings, and flight metadata so operators can monitor overhead traffic.
 
+With the OpenGL renderer and `view: 3d` (the default) the map becomes a 3D contour model of the terrain around home (Terrarium elevation tiles, cached in `.cache-gl/`), slowly orbiting, with aircraft at altitude, drop lines, trails and ATC-style tags. The right panel shows the closest contact: route, altitude, speed, heading, range and bearing from home, a flight-level meter and the aircraft photo. Mapbox tiles are not fetched in this mode.
+
 ## Configuration
 
 Key values read from `config.CONFIG` include:
