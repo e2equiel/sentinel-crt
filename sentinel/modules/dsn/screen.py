@@ -196,10 +196,14 @@ class DsnModule(ScreenModule):
         c = np.array([v / 255 for v in color])
         amber = np.array([v / 255 for v in kit.AMBER])
         ink = np.array([v / 255 for v in kit.INK])
+        if getattr(self, "_rings", None) is None:  # the three complexes never move: build their rings once
+            rings = LineBatch()
+            for code, (_, lat, lon) in STATIONS.items():
+                rings.surface_circle(lat, lon, 2.2, amber, n=16)
+                rings.surface_circle(lat, lon, 0.8, amber, n=10)
+            self._rings = (list(rings.chunks), rings.count)
         b = LineBatch()
-        for code, (_, lat, lon) in STATIONS.items():
-            b.surface_circle(lat, lon, 2.2, amber, n=16)
-            b.surface_circle(lat, lon, 0.8, amber, n=10)
+        b.chunks, b.count = list(self._rings[0]), self._rings[1]
         links = self.links()
         if getattr(self, "_geo_src", None) is not links:
             # static per-link geometry, rebuilt only when the feed changes
