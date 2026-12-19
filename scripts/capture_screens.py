@@ -21,16 +21,21 @@ import pygame  # noqa: E402
 from sentinel_crt import SentinelApp  # noqa: E402
 
 
-def demo_flights(lat: float, lon: float):
+def demo_flights(lat: float, lon: float, t: float):
+    """One or two aircraft crossing near home, as the FR24 feed would report them at time t."""
     out = []
-    for i, (cs, d_km, brg, alt, spd, trk) in enumerate([
-        ("ARG1452", 4.5, 40, 3500, 250, 220), ("LAN4021", 9.0, 150, 9800, 290, 10),
-        ("AEP777", 12.0, 260, 1800, 140, 95),
+    for i, (cs, reg, d_km, brg, alt, spd, trk) in enumerate([
+        ("AR1452", "LV-KFW", 9.0, 200, 4200, 250, 35), ("LA4021", "CC-BAW", 14.0, 120, 9800, 300, 300),
     ]):
         dlat = d_km * math.cos(math.radians(brg)) / 111.32
         dlon = d_km * math.sin(math.radians(brg)) / (111.32 * math.cos(math.radians(lat)))
-        out.append({"id": f"demo{i}", "callsign": cs, "latitude": lat + dlat, "longitude": lon + dlon,
-                    "altitude": alt, "speed": spd, "track": trk, "model": "A320"})
+        run = spd * 0.514444 * t
+        dlat += run * math.cos(math.radians(trk)) / 111320
+        dlon += run * math.sin(math.radians(trk)) / (111320 * math.cos(math.radians(lat)))
+        out.append({"id": f"demo{i}", "callsign": cs, "registration": reg, "latitude": lat + dlat,
+                    "longitude": lon + dlon, "altitude": alt, "speed": spd, "track": trk,
+                    "model": "BOEING 737-800", "airport_origin_code": "AEP", "airport_destination_code": "COR",
+                    "timestamp": time.time()})
     return out
 
 
@@ -67,6 +72,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / ".cache-gl" / "screens"))
     ap.add_argument("--seconds", type=float, default=6.0)
+    ap.add_argument("--planes", type=int, default=1, help="demo aircraft on the radar (1-2)")
     ap.add_argument("--renderer", choices=("gl", "sdl"), default="gl")
     ap.add_argument("modules", nargs="*")
     args = ap.parse_args()
@@ -95,11 +101,20 @@ def main():
             app.module_manager.set_active(name)
             end = time.time() + args.seconds
             frames, busy = 0, 0.0
+            t_start, last_report = time.time(), 0.0
             while time.time() < end and app.running:
                 t_frame = time.perf_counter()
                 if name == "radar":
-                    app.event_bus.publish("services.mqtt.flights",
-                                          demo_flights(radar_cfg.get("map_latitude", 0), radar_cfg.get("map_longitude", 0)))
+                    radar = app.module_manager.modules.get("radar")
+                    if getattr(radar, "_feed", None) is not None:
+                        radar._feed.stop()  # demo traffic only
+                        radar._feed = None
+                    now = time.time()
+                    if now - last_report >= 8.0:  # like the FR24 poll
+                        last_report = now
+                        demo = demo_flights(radar_cfg.get("map_latitude", 0), radar_cfg.get("map_longitude", 0),
+                                            now - t_start + 30.0)
+                        radar._handle_flights(demo[:args.planes])
                 if alert:
                     app.event_bus.publish("services.mqtt.detection", demo_detection(app, time.time()))
                 dt = app.clock.tick(30) / 1000.0

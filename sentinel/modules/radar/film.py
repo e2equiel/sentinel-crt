@@ -36,7 +36,8 @@ def _compass(deg: float) -> str:
     return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int((deg + 22.5) % 360 // 45)]
 
 
-def draw(surface, app, controller, view3d, view: pygame.Rect, panel: pygame.Rect, home_lat, home_lon):
+def draw(surface, app, controller, view3d, view: pygame.Rect, panel: pygame.Rect, home_lat, home_lon,
+         source: str = "MQTT"):
     color = app.current_theme_color
     t = app.section_time
     size = surface.get_size()
@@ -84,7 +85,8 @@ def draw(surface, app, controller, view3d, view: pygame.Rect, panel: pygame.Rect
     if not closest:
         kit.text(surface, kit.typed("AIRSPACE CLEAR", t, 0.4), (body.left, body.top + 4), color, "l")
         kit.text(surface, "NO TRAFFIC WITHIN RANGE", (body.left, body.top + 34), kit.dim(color), "s")
-        kit.text(surface, "LISTENING ON MQTT", (body.left, body.top + 52), kit.dim(color), "s")
+        feed = "LISTENING ON MQTT" if source == "MQTT" else f"FR24 FEED {source}"
+        kit.text(surface, feed, (body.left, body.top + 52), kit.dim(color), "s")
         app.status_line = "AIRSPACE CLEAR // SCANNING"
         return
     cs = str(closest.get("callsign") or "------").upper()
@@ -112,26 +114,37 @@ def draw(surface, app, controller, view3d, view: pygame.Rect, panel: pygame.Rect
         if kit.ease(t, 0.4 + i * 0.07, 0.2) <= 0:
             break
         y = kit.kv(surface, body.left, y, body.width, k, v, color, size="m")
-    y += 4
-    kit.meter(surface, pygame.Rect(body.left, y, body.width, 8), min(alt / 40000, 1.0), color, segments=20)
-    kit.text(surface, "FL" + f"{int(alt / 100):03d}", (body.right, y + 10), kit.dim(color), "xs", "topright")
-    y += 26
+    y += 6
 
+    others = [f for f in flights if str(f.get("id") or f.get("callsign")) != closest_id][:2]
+    credit = controller.photo_credit
+    bottom = body.bottom - 16 * len(others) - (4 if others else 0)
     photo = controller.closest_flight_photo_surface
-    ph = pygame.Rect(body.left, y, body.width, max(0, body.bottom - y - 40))
+    ph = pygame.Rect(body.left, y, body.width, max(0, bottom - y - (14 if credit else 0)))
     if ph.height > 40:
         if photo is not None:
             pw, phh = photo.get_size()
-            s = min(ph.width / pw, ph.height / phh)
-            img = pygame.transform.smoothscale(photo, (int(pw * s), int(phh * s)))
-            surface.blit(img, img.get_rect(center=ph.center))
+            # fill the box: crop the long side rather than letterbox
+            s = max(ph.width / pw, ph.height / phh)
+            key = (id(photo), ph.size)
+            if getattr(controller, "_photo_key", None) != key:
+                big = pygame.transform.smoothscale(photo, (max(ph.width, math.ceil(pw * s)), max(ph.height, math.ceil(phh * s))))
+                crop = big.get_rect()
+                crop = pygame.Rect((crop.width - ph.width) // 2, (crop.height - ph.height) // 2, ph.width, ph.height)
+                controller._photo_img = big.subsurface(crop).copy()
+                controller._photo_key = key
+            surface.blit(controller._photo_img, ph.topleft)
         else:
             kit.text(surface, "NO IMAGE", ph.center, kit.faint(color), "s", "center")
         kit.brackets(surface, ph, kit.dim(color), arm=8)
+        if credit:
+            label = f"PHOTO {credit.upper()}"
+            while len(label) > 8 and kit.text_width(label, "xs") > body.width:
+                label = label[:-1]
+            kit.text(surface, label, (body.left, ph.bottom + 3), kit.faint(color), "xs")
 
-    others = [f for f in flights if str(f.get("id") or f.get("callsign")) != closest_id]
-    yy = body.bottom - 34
-    for f in others[:2]:
+    yy = body.bottom - 16 * len(others)
+    for f in others:
         kit.text(surface, f"{str(f.get('callsign') or '?').upper():<8}", (body.left, yy), kit.dim(color), "s")
         kit.text(surface, f"FL{int(float(f.get('altitude') or 0) / 100):03d}", (body.right, yy), kit.dim(color), "s", "topright")
         yy += 16

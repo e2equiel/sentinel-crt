@@ -39,6 +39,7 @@ class RadarModule(ScreenModule):
         self.flight_panel_rect = pygame.Rect(0, 0, 1, 1)
         self._last_state_flights = 0
         self._view3d = None
+        self._feed = None
         self._last_dt = 0.0
 
     # ------------------------------------------------------------------ lifecycle
@@ -48,7 +49,19 @@ class RadarModule(ScreenModule):
         self.controller = RadarController(self.app.core_settings)
         self._setup_layout()
         bus = getattr(self.app, "event_bus", None)
-        if bus:
+        source = str(self._cfg("flight_source", "fr24")).lower()
+        if source == "fr24":
+            from .fr24 import FR24Feed
+
+            self._feed = FR24Feed(
+                float(self._cfg("map_latitude", 0.0)),
+                float(self._cfg("map_longitude", 0.0)),
+                float(self._cfg("fetch_radius_m", self._cfg("map_radius_m", 15000))),
+                self._handle_flights,
+                interval=float(self._cfg("fetch_interval", 8)),
+            )
+            self._feed.start()
+        elif bus:
             self._subscriptions = [
                 ("services.mqtt.flights", bus.subscribe("services.mqtt.flights", self._handle_flights)),
             ]
@@ -69,6 +82,9 @@ class RadarModule(ScreenModule):
             for event, handler in self._subscriptions:
                 bus.unsubscribe(event, handler)
         self._subscriptions = []
+        if self._feed is not None:
+            self._feed.stop()
+            self._feed = None
         if self.controller:
             self.controller.reset()
         self.controller = None
@@ -111,7 +127,8 @@ class RadarModule(ScreenModule):
         if self._view3d is not None and radar_film is not None:
             radar_film.draw(surface, self.app, controller, self._view3d, self.visible_map_rect,
                             self.flight_panel_rect, float(self._cfg("map_latitude", 0.0)),
-                            float(self._cfg("map_longitude", 0.0)))
+                            float(self._cfg("map_longitude", 0.0)),
+                            source=self._feed.status if self._feed else "MQTT")
             return
         if self._view3d is not None and self._view3d.ready:
             self._draw_3d_overlays(surface, controller)

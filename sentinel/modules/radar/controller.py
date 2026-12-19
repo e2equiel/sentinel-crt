@@ -30,6 +30,7 @@ class RadarController:
         self._active_flights: List[Dict] = []
         self._closest_flight: Optional[Dict] = None
         self._closest_flight_photo_surface: Optional[pygame.Surface] = None
+        self.photo_credit = ""
         self._last_closest_flight_id: Optional[str] = None
         self._flight_screen_timer = 0.0
         self._map_area_rect = pygame.Rect(0, 0, 1, 1)
@@ -171,14 +172,13 @@ class RadarController:
             if closest_id != self._last_closest_flight_id:
                 self._last_closest_flight_id = closest_id
                 photo_url = closest.get("photo")
+                self._closest_flight_photo_surface = None
+                self.photo_credit = ""
                 if photo_url:
-                    threading.Thread(
-                        target=self.fetch_flight_photo,
-                        args=(photo_url,),
-                        daemon=True,
-                    ).start()
-                else:
-                    self._closest_flight_photo_surface = None
+                    threading.Thread(target=self.fetch_flight_photo, args=(photo_url,), daemon=True).start()
+                elif closest.get("registration"):
+                    threading.Thread(target=self._fetch_photo_by_reg, args=(closest_id, closest["registration"]),
+                                     daemon=True).start()
 
         self._flight_screen_timer = time.time() + float(self._core_config.get("flight_screen_timeout", 10))
         if self.use_map_tiles and self.map_surface is None and not self._map_fetching:
@@ -242,6 +242,17 @@ class RadarController:
             self._map_zoom_level = zoom
 
     # ------------------------------------------------------------------ assets
+    def _fetch_photo_by_reg(self, flight_id, registration: str) -> None:
+        from .fr24 import photo_for
+
+        info = photo_for(registration)
+        if not info or flight_id != self._last_closest_flight_id:
+            return
+        self.fetch_flight_photo(info["url"])
+        with self._lock:
+            if flight_id == self._last_closest_flight_id and self._closest_flight_photo_surface is not None:
+                self.photo_credit = info.get("photographer", "")
+
     def fetch_flight_photo(self, url: str) -> None:
         try:
             response = requests.get(url, timeout=5)
