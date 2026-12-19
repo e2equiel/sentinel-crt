@@ -39,6 +39,24 @@ def demo_flights(lat: float, lon: float, t: float):
     return out
 
 
+FACE_LINES = ["HOLA. TE ESTABA ESPERANDO.", "¿QUIÉN ANDA AHÍ?", "LO SIENTO, NO PUDE ENCONTRAR ESO.",
+              "¡ATENCIÓN! HAY MOVIMIENTO EN LA PUERTA.", "DÉJAME PENSAR... UN MOMENTO.", "LISTO, LUZ DE LA SALA ENCENDIDA."]
+
+
+def demo_face(app, t, t0):
+    """A person drifting left and right in front of the TV, and a line of speech every few seconds."""
+    face = app.module_manager.modules.get("face")
+    cam = (face.config or {}).get("track_camera", "ingreso") if face else "ingreso"
+    x = 960 + 600 * math.sin((t - t0) * 0.5)
+    app.event_bus.publish("services.mqtt.detection", {"type": "update", "after": {
+        "id": "demo-visitor", "camera": cam, "label": "person", "score": 0.9,
+        "box": [x - 180, 160, x + 180, 1000], "entered_zones": []}})
+    k = int((t - t0) / 6)
+    if face is not None and getattr(face, "_demo_k", -1) != k and t - t0 > 4:
+        face._demo_k = k
+        app.event_bus.publish("services.mqtt.say", FACE_LINES[k % len(FACE_LINES)])
+
+
 def save_frame(app, path: Path) -> None:
     """Draw one more frame and save what reaches the display (GL output or SDL surface)."""
     if app.gl is None:
@@ -117,6 +135,8 @@ def main():
                         demo = demo_flights(radar_cfg.get("map_latitude", 0), radar_cfg.get("map_longitude", 0),
                                             now - t_start + 30.0)
                         radar._handle_flights(demo[:args.planes])
+                if name == "face":
+                    demo_face(app, time.time(), t_start)
                 if alert:
                     app.event_bus.publish("services.mqtt.detection",
                                           demo_detection(app, time.time(), alert == "camera_alert"))

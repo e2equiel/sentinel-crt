@@ -126,6 +126,11 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "face": {
+        "module": "sentinel.modules.face:FaceModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 
@@ -160,6 +165,11 @@ DEFAULT_PRIORITIES = {
             "when": {"module": "meteo", "state": "severe"},
             "weight": 70,
             "screen": "meteo",
+        },
+        {
+            "when": {"module": "face", "state": "present"},
+            "weight": 55,
+            "screen": "face",
         },
         {
             "when": {"module": "space_weather", "state": "storm"},

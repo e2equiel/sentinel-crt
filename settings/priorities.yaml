@@ -51,3 +51,8 @@ rules:
       state: imminent
     weight: 50
     screen: launch
+  - when:
+      module: face
+      state: present
+    weight: 55
+    screen: face

@@ -132,6 +132,7 @@ Modules are independent screens that can be displayed. Each module:
 - **dsn**: NASA Deep Space Network live links drawn as beams from the three complexes
 - **orrery**: 3D solar system with today's planet positions, computed locally
 - **world**: world map with live day/night terminator and city clocks
+- **face**: assistant head assembled from public-domain portraits; appears when Frigate sees someone in front of the TV, follows them with its gaze and speaks text from MQTT `sentinel/face/say`
 - **home**: Home Assistant blueprint of the house (rooms, climate, lights, motion); needs a token in settings/modules/home.yaml
 
 ### OpenGL renderer and UI kit

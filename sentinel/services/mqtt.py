@@ -24,6 +24,7 @@ class MQTTService:
         self._flights_event = self._options.get("flights_event", "services.mqtt.flights")
         self._restart_event = self._options.get("restart_event", "system.restart")
         self._status_event = self._options.get("status_event", "services.mqtt.status")
+        self._say_event = self._options.get("say_event", "services.mqtt.say")
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -90,6 +91,9 @@ class MQTTService:
                 client.subscribe(flight_topic)
             if restart_topic:
                 client.subscribe(restart_topic)
+            say_topic = self._get_setting("say_topic", "sentinel/face/say")
+            if say_topic:
+                client.subscribe(say_topic)
         else:
             self._set_status(f"FAILED ({reason_code.value})")
 
@@ -110,6 +114,17 @@ class MQTTService:
         if restart_topic and topic == restart_topic and payload_text == restart_payload:
             if self._restart_event and self._event_bus:
                 self._event_bus.publish(self._restart_event)
+            return
+
+        say_topic = self._get_setting("say_topic", "sentinel/face/say")
+        if say_topic and topic == say_topic:
+            # plain text or {"text": ..., "expression": ...}
+            try:
+                say = json.loads(payload_text)
+            except json.JSONDecodeError:
+                say = payload_text
+            if self._event_bus and self._say_event:
+                self._event_bus.publish(self._say_event, say if isinstance(say, dict) else str(say))
             return
 
         try:

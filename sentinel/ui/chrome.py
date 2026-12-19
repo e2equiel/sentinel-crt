@@ -14,7 +14,7 @@ import pygame
 from . import kit
 
 SECTION_CODES = {
-    "camera": "01", "radar": "02", "neo_tracker": "03", "eonet_globe": "04", "orbital": "05", "space_weather": "06", "meteo": "07", "sky": "08", "launch": "09", "watch": "10", "pulse": "11", "home": "12", "dsn": "13", "orrery": "14", "world": "15",
+    "camera": "01", "radar": "02", "neo_tracker": "03", "eonet_globe": "04", "orbital": "05", "space_weather": "06", "meteo": "07", "sky": "08", "launch": "09", "watch": "10", "pulse": "11", "home": "12", "dsn": "13", "orrery": "14", "world": "15", "face": "16",
 }
 
 
