@@ -173,8 +173,8 @@ class AirspaceScene:
                 seg(pts[i - 1], pts[i], [x * 0.3 for x in c])
         data = np.asarray(out, np.float32) if out else np.zeros((0, 7), np.float32)
         raw = data.tobytes()
-        if len(raw) > self.dyn_buf.size:
-            self.dyn_buf.orphan(len(raw) * 2)
+        # Orphan every frame to avoid stalling on a buffer the GPU still reads.
+        self.dyn_buf.orphan(max(len(raw), self.dyn_buf.size))
         if raw:
             self.dyn_buf.write(raw)
         self.dyn_count = len(data)

@@ -73,8 +73,22 @@ def blink(t: float, hz: float = 1.0) -> bool:
 
 
 # ---------------------------------------------------------------- text
+_TEXT_CACHE: "dict[tuple, pygame.Surface]" = {}
+
+
+def _render(s: str, size, color) -> pygame.Surface:
+    """Rendered text, cached: most HUD strings repeat frame after frame."""
+    key = (s, size, tuple(color))
+    img = _TEXT_CACHE.get(key)
+    if img is None:
+        if len(_TEXT_CACHE) > 2000:
+            _TEXT_CACHE.clear()
+        img = _TEXT_CACHE[key] = font(size).render(s, False, color)
+    return img
+
+
 def text(surface: pygame.Surface, s: str, pos, color: Color, size="s", anchor="topleft") -> pygame.Rect:
-    img = font(size).render(s, False, color)
+    img = _render(s, size, color)
     r = img.get_rect(**{anchor: pos})
     surface.blit(img, r)
     return r

@@ -81,20 +81,49 @@ def facing_rotation(lat: float, lon: float) -> np.ndarray:
     return rot_x(math.radians(lat)) @ rot_y(math.radians(-lon))
 
 
+_UNIT_CIRCLES: dict = {}
+
+
+def _unit_circle(n: int):
+    c = _UNIT_CIRCLES.get(n)
+    if c is None:
+        t = np.linspace(0, 2 * math.pi, n, endpoint=False)
+        c = _UNIT_CIRCLES[n] = (np.cos(t)[:, None], np.sin(t)[:, None])
+    return c
+
+
 class LineBatch:
-    """Per-frame list of coloured segments uploaded to one dynamic buffer."""
+    """Per-frame list of coloured segments uploaded to one dynamic buffer.
+
+    Chunks are numpy arrays of shape (k, 7): xyz + rgba per vertex.
+    """
 
     def __init__(self):
-        self.v: list = []
+        self.chunks: list = []
+        self.count = 0
+
+    @property
+    def v(self):  # truthiness / len() compatibility
+        return self.count
+
+    def _add(self, pts: np.ndarray, col, alpha=1.0):
+        c = np.empty((len(pts), 7), np.float32)
+        c[:, :3] = pts
+        c[:, 3:6] = col[:3]
+        c[:, 6] = alpha
+        self.chunks.append(c)
+        self.count += len(pts)
 
     def seg(self, a, b, col, alpha=1.0):
-        self.v.append((*a, *col, alpha))
-        self.v.append((*b, *col, alpha))
+        self._add(np.array([a, b], np.float32), col, alpha)
 
-    def polyline(self, pts: Sequence, col, closed=False):
-        n = len(pts)
-        for i in range(n - 1 + (1 if closed else 0)):
-            self.seg(pts[i], pts[(i + 1) % n], col)
+    def polyline(self, pts, col, closed=False):
+        p = np.asarray(pts, np.float32)
+        if len(p) < 2:
+            return
+        if closed:
+            p = np.vstack([p, p[:1]])
+        self._add(np.stack([p[:-1], p[1:]], 1).reshape(-1, 3), col)
 
     def surface_circle(self, lat, lon, radius_deg, col, r=1.004, n=32):
         """Small circle on the sphere around (lat, lon)."""
@@ -104,8 +133,8 @@ class LineBatch:
         e1 /= np.linalg.norm(e1)
         e2 = np.cross(c, e1)
         a = math.radians(radius_deg)
-        pts = [tuple((c * math.cos(a) + (e1 * math.cos(t) + e2 * math.sin(t)) * math.sin(a)) * r)
-               for t in np.linspace(0, 2 * math.pi, n, endpoint=False)]
+        cos_t, sin_t = _unit_circle(n)
+        pts = (c * math.cos(a) + (e1 * cos_t + e2 * sin_t) * math.sin(a)) * r
         self.polyline(pts, col, closed=True)
 
     def great_arc(self, lat0, lon0, lat1, lon1, col, lift=0.0, n=48):
@@ -113,15 +142,13 @@ class LineBatch:
         omega = math.acos(max(-1.0, min(1.0, float(a @ b))))
         if omega < 1e-6:
             return
-        pts = []
-        for i in range(n + 1):
-            t = i / n
-            p = (math.sin((1 - t) * omega) * a + math.sin(t * omega) * b) / math.sin(omega)
-            pts.append(tuple(p * (1.002 + lift * math.sin(math.pi * t))))
-        self.polyline(pts, col)
+        t = np.linspace(0, 1, n + 1)[:, None]
+        p = (np.sin((1 - t) * omega) * a + np.sin(t * omega) * b) / math.sin(omega)
+        p *= (1.002 + lift * np.sin(math.pi * t))
+        self.polyline(p, col)
 
     def array(self) -> np.ndarray:
-        return np.asarray(self.v, np.float32) if self.v else np.zeros((0, 7), np.float32)
+        return np.concatenate(self.chunks) if self.chunks else np.zeros((0, 7), np.float32)
 
 
 class Globe:
@@ -171,10 +198,11 @@ class Globe:
         self.prog["use_tint"].value = 0.0
         if overlay is not None and overlay.v:
             data = overlay.array().tobytes()
-            if len(data) > self.dyn_buf.size:
-                self.dyn_buf.orphan(len(data) * 2)
+            # Orphan every frame: writing into a buffer the GPU may still be
+            # reading from forces a pipeline stall on V3D.
+            self.dyn_buf.orphan(max(len(data), self.dyn_buf.size))
             self.dyn_buf.write(data)
-            self.dyn_vao.render(moderngl.LINES, vertices=len(overlay.v))
+            self.dyn_vao.render(moderngl.LINES, vertices=overlay.count)
 
 
 def project(mvp: np.ndarray, p, size) -> Tuple[int, int] | None:

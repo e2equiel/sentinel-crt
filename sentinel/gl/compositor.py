@@ -207,6 +207,8 @@ class Compositor:
         self.v_final.render(moderngl.TRIANGLE_STRIP)
 
     def save_screen(self, path):
-        x, y, w, h = self.screen_viewport
-        data = self.ctx.screen.read(viewport=(x, y, w, h), components=4)
+        """Save the composited frame (read from our own FBO: default-framebuffer
+        reads are unreliable on some GLES/X drivers and can return a stale buffer)."""
+        w, h = self.out_size
+        data = self.frame_fbo.read(components=4)
         pygame.image.save(pygame.image.frombytes(data, (w, h), "RGBA", True), str(path))

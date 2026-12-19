@@ -42,9 +42,11 @@ class Chrome:
     def safe(self) -> pygame.Rect:
         cfg = self.app.core_settings
         w, h = self.app.screen.get_size()
-        mx = int(cfg.get("safe_margin_x", 22))
-        my = int(cfg.get("safe_margin_y", 16))
-        return pygame.Rect(mx, my, w - 2 * mx, h - 2 * my)
+        # Defaults measured on the living-room CRT through the HDMI/AV converter.
+        mx = int(cfg.get("safe_margin_x", 36))
+        top = int(cfg.get("safe_margin_y", 20))
+        bottom = int(cfg.get("safe_margin_bottom", 34))
+        return pygame.Rect(mx, top, w - 2 * mx, h - top - bottom)
 
     @property
     def content_rect(self) -> pygame.Rect:

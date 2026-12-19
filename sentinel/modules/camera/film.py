@@ -37,8 +37,11 @@ out vec4 frag;
 void main() {
     vec3 c = texture(tex, uv).rgb;
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    l = smoothstep(0.02, 0.92, l);
-    vec3 duo = tint * min(l * 1.3, 1.0) + vec3(0.85) * max(l - 0.78, 0.0) * 2.0;
+    // A real CRT blooms on large bright areas: keep the image dim and let
+    // only true highlights reach full phosphor brightness.
+    l = smoothstep(0.04, 1.0, l);
+    l = pow(l, 1.35);
+    vec3 duo = tint * l * 0.78;
     vec2 d = uv - 0.5;
     float vig = 1.0 - dot(d, d) * 0.9;
     frag = vec4(mix(c, duo, grade) * vig, 1.0);
@@ -119,6 +122,9 @@ class CameraView:
             kit.text(surface, f"FEED {video_status.upper()}", (video.centerx, video.centery + 26), kit.dim(color), "s", "center")
         kit.brackets(surface, video.inflate(8, 8), color, arm=16, progress=kit.ease(t, 0, 0.4))
 
+        # dark plate behind the top line keeps the tag readable on bright video
+        # (and hides the NVR's own burned-in timestamp)
+        surface.fill((0, 0, 0, 190), (video.left, video.top, video.width, 30))
         # camera tag + live indicator
         tag = f"CAM-01 // {camera_name.upper()}"
         tr = kit.text(surface, tag, (video.left + 10, video.top + 8), kit.INK, "m")

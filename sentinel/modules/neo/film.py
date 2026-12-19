@@ -30,6 +30,18 @@ def r_vis(d_km: float) -> float:
     return 1.0 + K * math.log10(max(d_km, R_EARTH_KM) / R_EARTH_KM)
 
 
+_RINGS: dict = {}
+
+
+def _ring(n: int) -> np.ndarray:
+    """Closed unit circle in the XZ plane, (n + 1, 3)."""
+    r = _RINGS.get(n)
+    if r is None:
+        a = np.linspace(0, 2 * math.pi, n + 1)
+        r = _RINGS[n] = np.stack([np.cos(a), np.zeros_like(a), np.sin(a)], 1).astype(np.float32)
+    return r
+
+
 def _countdown(epoch_ms) -> str:
     if not epoch_ms:
         return "--"
@@ -67,23 +79,18 @@ class NeoView:
 
         # Moon orbit (dashed) and the Moon itself.
         rm = r_vis(MOON_KM)
-        n = 96
-        for i in range(0, n, 2):
-            a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
-            b.seg((rm * math.cos(a0), 0, rm * math.sin(a0)), (rm * math.cos(a1), 0, rm * math.sin(a1)), [v * 0.5 for v in c])
+        ring = _ring(96)
+        # dashed: keep every other segment of the closed polyline
+        dashed = np.stack([ring[:-1], ring[1:]], 1)[::2].reshape(-1, 3) * rm
+        b._add(dashed, [v * 0.5 for v in c])
         ma = t * 0.05
         moon = (rm * math.cos(ma), 0.0, rm * math.sin(ma))
-        for k in range(8):
-            a0, a1 = 2 * math.pi * k / 8, 2 * math.pi * (k + 1) / 8
-            b.seg((moon[0] + 0.12 * math.cos(a0), 0.12 * math.sin(a0), moon[2]),
-                  (moon[0] + 0.12 * math.cos(a1), 0.12 * math.sin(a1), moon[2]), c)
+        m = _ring(8)[:, [0, 2, 1]] * 0.12 + moon  # small vertical circle
+        b.polyline(m, c)
 
         # Range rings in the ecliptic-ish plane: 10 LD and 100 LD.
         for ld, k in ((10, 0.22), (100, 0.14)):
-            r = r_vis(MOON_KM * ld)
-            for i in range(0, 128, 1):
-                a0, a1 = 2 * math.pi * i / 128, 2 * math.pi * (i + 1) / 128
-                b.seg((r * math.cos(a0), 0, r * math.sin(a0)), (r * math.cos(a1), 0, r * math.sin(a1)), [v * k for v in c])
+            b.polyline(_ring(128) * r_vis(MOON_KM * ld), [v * k for v in c])
 
         self.labels = [("EARTH", (0.0, -1.45, 0.0), color), ("MOON", (moon[0], 0.2, moon[2]), color),
                        ("10 LD", (r_vis(MOON_KM * 10), 0.05, 0.0), kit.dim(color))]
@@ -96,10 +103,7 @@ class NeoView:
             direction = np.array([0.0, math.sin(tilt), math.cos(tilt)])
             span = 5.2
             p0, p1 = ca - direction * span, ca + direction * span
-            steps = 60
-            for i in range(steps):
-                a, bb = p0 + (p1 - p0) * i / steps, p0 + (p1 - p0) * (i + 1) / steps
-                b.seg(tuple(a), tuple(bb), [v * 0.55 for v in amber])
+            b.seg(tuple(p0), tuple(p1), [v * 0.55 for v in amber])
             # the asteroid travels along the path on a loop, leaving a short trail
             phase = (t * 0.08) % 1.0
             pos = p0 + (p1 - p0) * phase
@@ -110,8 +114,8 @@ class NeoView:
             for axis in ((s, 0, 0), (0, s, 0), (0, 0, s)):
                 b.seg(tuple(pos - axis), tuple(pos + axis), ink)
             # closest-approach marker and the miss-distance line
-            for i in range(0, 20, 2):
-                b.seg(tuple(ca * i / 20), tuple(ca * (i + 1) / 20), [v * 0.7 for v in amber])
+            f = np.linspace(0, 1, 21)[:, None] * ca
+            b._add(np.stack([f[:-1], f[1:]], 1)[::2].reshape(-1, 3), [v * 0.7 for v in amber])
             b.seg(tuple(ca + (0, 0.25, 0)), tuple(ca - (0, 0.25, 0)), amber)
             self.labels += [("CLOSEST APPROACH", tuple(ca + (0, 0.9, 0)), kit.AMBER),
                             (str(neo.get("name", "")).strip("() ").upper(), tuple(pos + (0.25, 0.25, 0)), kit.INK)]
