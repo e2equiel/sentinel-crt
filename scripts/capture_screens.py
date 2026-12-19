@@ -53,6 +53,16 @@ def save_frame(app, path: Path) -> None:
         pygame.display.flip = real_flip
 
 
+def demo_detection(app, t):
+    """A fake Frigate 'person' walking across the frame, inside a warning zone."""
+    cfg = app.core_settings
+    zones = (cfg.get("alert_zones") or {}).get("warning") or ["demo"]
+    x = 600 + int((t * 80) % 500)
+    return {"type": "update", "after": {
+        "id": "demo-person", "camera": cfg.get("camera_name"), "label": "person", "score": 0.87,
+        "box": [x, 380, x + 170, 820], "entered_zones": list(zones)[:1]}}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / ".cache-gl" / "screens"))
@@ -79,6 +89,9 @@ def main():
             print("saved", out / "boot.png")
         app.boot = None
         for name in names:
+            alert = name == "camera_alert"
+            if alert:
+                name = "camera"
             app.module_manager.set_active(name)
             end = time.time() + args.seconds
             frames, busy = 0, 0.0
@@ -87,6 +100,8 @@ def main():
                 if name == "radar":
                     app.event_bus.publish("services.mqtt.flights",
                                           demo_flights(radar_cfg.get("map_latitude", 0), radar_cfg.get("map_longitude", 0)))
+                if alert:
+                    app.event_bus.publish("services.mqtt.detection", demo_detection(app, time.time()))
                 dt = app.clock.tick(30) / 1000.0
                 app.handle_events()
                 app.update(dt)
@@ -95,7 +110,7 @@ def main():
                 busy += time.perf_counter() - t_frame
                 frames += 1
             print(f"{name}: {frames} frames, {1000 * busy / max(frames, 1):.1f} ms/frame of work")
-            path = out / f"{name}.png"
+            path = out / f"{'camera_alert' if alert else name}.png"
             save_frame(app, path)
             print("saved", path)
     finally:

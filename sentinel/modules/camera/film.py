@@ -133,6 +133,19 @@ class CameraView:
         kit.text(surface, "LIVE", (tr.right + 24, tr.top + 3), kit.RED, "s")
         kit.text(surface, time.strftime("%Y-%m-%d  %H:%M:%S"), (video.right - 10, video.top + 8), kit.INK, "m", "topright")
 
+        # alert banner
+        if alert in ("warning", "danger"):
+            msg = "INTRUSION // DANGER ZONE" if alert == "danger" else "MOTION // WATCH ZONE"
+            w = kit.text_width(msg, "l") + 36
+            banner = pygame.Rect(video.centerx - w // 2, video.top + 40, w, 30)
+            if kit.blink(t, 1.6):
+                surface.fill(accent, banner)
+                kit.text(surface, msg, banner.center, (0, 0, 0), "l", "center")
+            else:
+                surface.fill((0, 0, 0, 200), banner)
+                pygame.draw.rect(surface, accent, banner, 2)
+                kit.text(surface, msg, banner.center, accent, "l", "center")
+
         # centre reticle
         kit.crosshair(surface, video.center, kit.dim(color), r=12, gap=5)
 
@@ -149,7 +162,8 @@ class CameraView:
                 if r.width <= 2 or r.height <= 2:
                     continue
                 label = f"{det.get('label', '')} {det.get('score', 0):.0%}"
-                kit.target_box(surface, r, accent if det.get("label") == "person" else color, t, label)
+                box_col = kit.INK if alert != "none" else (kit.AMBER if det.get("label") == "person" else color)
+                kit.target_box(surface, r, box_col, t, label)
 
             # zoom inset: where the current view sits inside the full frame
             fw, fh = self.frame_size
