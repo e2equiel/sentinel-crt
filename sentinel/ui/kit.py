@@ -214,3 +214,14 @@ def list_rows(surface, rect: pygame.Rect, rows: Iterable[Tuple[str, str]], color
         text(surface, left, (rect.left, y), col, "s")
         text(surface, right, (rect.right, y), dim(color) if i != selected else INK, "s", "topright")
         y += row_h
+
+
+def clip_words(text: str, n: int) -> str:
+    """Cut at a word boundary so nothing ends mid-word."""
+    if len(text) <= n:
+        return text
+    cut = text[:n + 1].rsplit(" ", 1)[0]
+    if "," in cut:  # "KIMBE, PAPUA NEW" -> "KIMBE": never half a place name
+        cut = cut.rsplit(",", 1)[0]
+    cut = cut.rstrip(",;- ")
+    return cut if len(cut) >= n * 0.35 else text[:n]

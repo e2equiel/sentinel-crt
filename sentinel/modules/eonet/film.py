@@ -19,6 +19,7 @@ import pygame
 from sentinel.gl.gfx import look_at, perspective
 from sentinel.gl.globe import Globe, LineBatch, camera_distance, facing_rotation, project, xyz
 from sentinel.ui import kit
+from sentinel.ui.kit import clip_words  # noqa: F401  (used by the feed rows)
 
 CATEGORY_CODES = {
     "wildfires": "FIRE", "severe storms": "STRM", "volcanoes": "VOLC", "sea and lake ice": "ICE",
@@ -70,17 +71,6 @@ def short_title(e: dict) -> str:
     for a, b in SHORTEN:
         title = title.replace(a, b)
     return title
-
-
-def clip_words(text: str, n: int) -> str:
-    """Cut at a word boundary so nothing ends mid-word."""
-    if len(text) <= n:
-        return text
-    cut = text[:n + 1].rsplit(" ", 1)[0]
-    if "," in cut:  # "KIMBE, PAPUA NEW" -> "KIMBE": never half a place name
-        cut = cut.rsplit(",", 1)[0]
-    cut = cut.rstrip(",;- ")
-    return cut if len(cut) >= n * 0.35 else text[:n]
 
 
 def _fmt_latlon(lat: float, lon: float) -> str:

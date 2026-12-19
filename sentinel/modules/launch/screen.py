@@ -9,6 +9,7 @@ every 30 minutes and is cached on disk.
 from __future__ import annotations
 
 import math
+import re
 import time
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -19,6 +20,7 @@ import pygame
 from sentinel.core import ScreenModule
 from sentinel.modules.common.feed import Feed
 from sentinel.ui import kit
+from sentinel.ui.kit import clip_words
 
 try:
     from sentinel.gl.gfx import look_at, perspective
@@ -251,12 +253,14 @@ class LaunchModule(ScreenModule):
             sel = located and l is located[self.sel % len(located)]
             st = l["status"]
             st_col = kit.AMBER if st == "GO" else kit.INK if st in ("SUCCESS",) else kit.RED if st in ("FAILURE", "HOLD") else kit.dim(color)
-            if sel:
-                surface.fill(kit.faint(color), (body.left - 2, y - 1, body.width + 4, 36))
+            if sel:  # dark band and an amber edge: the text keeps its contrast
+                surface.fill(kit.scale(color, 0.16), (body.left - 2, y - 1, body.width + 4, 36))
+                surface.fill(kit.AMBER, (body.left - 6, y - 1, 3, 36))
             kit.text(surface, when.strftime("%d %b %H:%M").upper(), (body.left, y), color, "xs")
             kit.text(surface, st or "TBD", (body.right, y), st_col, "xs", "topright")
             kit.text(surface, l["rocket"][:24], (body.left, y + 11), kit.INK if sel else color, "s")
-            kit.text(surface, l["mission"][:26], (body.left, y + 24), kit.dim(color), "xs")
+            mission = re.sub(r"\s*\(.*?(\)|$)", "", l["mission"]).strip() or l["mission"]
+            kit.text(surface, clip_words(mission.upper(), 26), (body.left, y + 24), color if sel else kit.dim(color), "xs")
             y += 40
 
         st = "GO FOR LAUNCH" if nxt["status"] == "GO" else nxt["status"] or "TBD"
