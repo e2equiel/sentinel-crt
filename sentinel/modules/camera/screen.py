@@ -9,6 +9,11 @@ import pygame
 
 import config
 from sentinel.core import ScreenModule
+
+try:
+    from .film import CameraView
+except Exception:  # pragma: no cover - SDL-only installs without the GL stack
+    CameraView = None
 from sentinel.modules.common import draw_dashed_line
 
 from .controller import CameraController
@@ -46,6 +51,7 @@ class CameraModule(ScreenModule):
         self.patterns_green: dict[str, pygame.Surface] = {}
         self.patterns_orange: dict[str, pygame.Surface] = {}
         self.patterns_red: dict[str, pygame.Surface] = {}
+        self._view = None
 
     # ------------------------------------------------------------------ lifecycle
     def on_load(self) -> None:
@@ -53,6 +59,11 @@ class CameraModule(ScreenModule):
             return
         self.controller = CameraController(self.app.core_settings)
         self._setup_layout()
+        if getattr(self.app, "gl", None) is not None and CameraView is not None:
+            res = self.config.get("frigate_resolution") or config.CONFIG.get("frigate_resolution") or (1920, 1080)
+            self._view = CameraView(frame_size=tuple(res), grade=bool(self.config.get("video_grade", True)))
+            self.main_area_rect = CameraView.layout(self.app.content_rect)
+            self.controller.configure_view(self.main_area_rect, self.col2_rect.size, self.grid_cell_size)
         self._graph_data = deque(maxlen=self.analysis_graph_rect.width)
         bus = getattr(self.app, "event_bus", None)
         if bus:
@@ -83,6 +94,8 @@ class CameraModule(ScreenModule):
             return
         self.controller.queue_detection(payload)
         self._mqtt_activity += 15.0
+        if self._view is not None:
+            self._view.note_event()
 
     def _handle_mqtt_status(self, status: str) -> None:
         if isinstance(status, str):
@@ -120,6 +133,8 @@ class CameraModule(ScreenModule):
             else:
                 self.report_state(None)
 
+        if self._view is not None:
+            self._view.update(dt, self._mqtt_activity)
         self._mqtt_activity *= 0.90
         if self.analysis_graph_rect.width > 0:
             graph_h = self.analysis_graph_rect.height
@@ -139,12 +154,23 @@ class CameraModule(ScreenModule):
         controller = self.controller
         if not app or not controller:
             return
+        if self._view is not None:
+            name = self.config.get("camera_name") or config.CONFIG.get("camera_name", "")
+            self._view.render_hud(surface, app, controller, self.main_area_rect, name,
+                                  self._mqtt_status, self._video_status)
+            return
 
         self._draw_video_feed(surface, controller)
         if controller.show_zoom_grid:
             self._draw_zoom_grid(surface, controller)
         self._draw_bounding_boxes(surface, controller)
         self._draw_status_panel(surface, controller)
+
+    def render_gl(self, gl) -> bool:  # pragma: no cover - OpenGL rendering
+        if self._view is None or self.controller is None or self.app is None:
+            return False
+        return self._view.render_gl(gl, self.controller.current_surface, self.main_area_rect,
+                                    self.app.screen.get_size(), self.app.current_theme_color)
 
     # ------------------------------------------------------------------ layout
     def _setup_layout(self) -> None:
