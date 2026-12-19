@@ -99,7 +99,7 @@ class PulseModule(ScreenModule):
 
         # ---- blue vs official chart
         ho = self._d("oficial") or []
-        chart = pygame.Rect(cr.left + 34, cr.top + 92, left_w - 40, 186)
+        chart = pygame.Rect(cr.left + 34, cr.top + 92, left_w - 40, 200)
         kit.text(surface, f"ARS PER USD // BLUE VS OFFICIAL // LAST {len(hb)} DAYS", (cr.left, cr.top + 74), kit.dim(color), "xs")
         series = [(hb, kit.AMBER), (ho, kit.INK)]
         vals = [x["venta"] for s, _ in series for x in s if x.get("venta")]
@@ -162,7 +162,7 @@ class PulseModule(ScreenModule):
             r = kit.text(surface, f"{cur:.0f}", (body.left, y + 10), kit.INK, "xl")
             kit.text(surface, "BP", (r.right + 4, r.bottom - 22), color, "s")
             d = cur - prev
-            kit.text(surface, f"{d:+.0f} DAY", (body.right, y + 22), color if d <= 0 else kit.RED, "s", "topright")
+            kit.text(surface, f"{d:+.0f} BP 1D", (body.right, y + 22), color if d <= 0 else kit.RED, "s", "topright")
             kit.sparkline(surface, pygame.Rect(body.left, y + 52, body.width, 34), [x["valor"] for x in rp], kit.dim(color))
             kit.text(surface, f"{len(rp)} SESSIONS // {rp[0]['fecha'][5:]} > {rp[-1]['fecha'][5:]}", (body.left, y + 88), kit.faint(color), "xs")
             y += 106
@@ -176,12 +176,18 @@ class PulseModule(ScreenModule):
             kit.text(surface, last["fecha"][:7], (body.right, y + 22), color, "s", "topright")
             yearly = (math.prod(1 + x["valor"] / 100 for x in inf[-12:]) - 1) * 100
             kit.text(surface, f"12-MONTH {yearly:.0f}%", (body.right, y + 38), kit.dim(color), "xs", "topright")
-            bars = pygame.Rect(body.left, y + 56, body.width, 40)
+            inf = inf[-12:]
+            bars = pygame.Rect(body.left, y + 60, body.width, 70)
             mx = max(x["valor"] for x in inf) or 1
             bw = bars.width / len(inf)
             for i, x in enumerate(inf):
                 h = max(2, int(x["valor"] / mx * bars.height * kit.ease(t, 0.6 + i * 0.03, 0.3)))
-                surface.fill(kit.INK if i == len(inf) - 1 else color, (bars.left + int(i * bw), bars.bottom - h, max(2, int(bw) - 3), h))
+                bx = bars.left + int(i * bw)
+                surface.fill(kit.INK if i == len(inf) - 1 else color, (bx, bars.bottom - h, max(2, int(bw) - 3), h))
+                month = "JFMAMJJASOND"[int(x["fecha"][5:7]) - 1]
+                kit.text(surface, month, (bx + (int(bw) - 3) / 2, bars.bottom + 2), kit.dim(color), "xs", "midtop")
+            peak = max(range(len(inf)), key=lambda i: inf[i]["valor"])
+            kit.text(surface, f"PEAK {inf[peak]['valor']:.1f}% // {inf[peak]['fecha'][:7]}", (body.left, bars.bottom + 18), kit.faint(color), "xs")
 
         blue = dol.get("blue", {}).get("venta")
         app.status_line = f"USD BLUE {_fmt(blue) if blue else '--'} // COUNTRY RISK {rp[-1]['valor'] if rp else '--'} BP"
