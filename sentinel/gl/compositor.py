@@ -17,6 +17,13 @@ import pygame
 
 from .gfx import FULLSCREEN_VS, program
 
+COPY_FS = """
+uniform sampler2D tex;
+in vec2 uv;
+out vec4 frag;
+void main() { frag = texture(tex, uv); }
+"""
+
 BLUR_FS = """
 uniform sampler2D tex;
 uniform vec2 dir;
@@ -120,6 +127,8 @@ class Compositor:
 
         quad = ctx.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], np.float32).tobytes())
         self.p_blur = program(ctx, FULLSCREEN_VS, BLUR_FS)
+        self.p_copy = program(ctx, FULLSCREEN_VS, COPY_FS)
+        self.v_copy = ctx.vertex_array(self.p_copy, [(quad, "2f", "in_pos")])
         self.p_layer = program(ctx, FULLSCREEN_VS, LAYER_FS)
         self.p_final = program(ctx, FULLSCREEN_VS, FINAL_FS)
         self.v_blur = ctx.vertex_array(self.p_blur, [(quad, "2f", "in_pos")])
@@ -155,7 +164,15 @@ class Compositor:
 
     def snapshot(self):
         """Keep the last presented frame for a transition."""
-        self.ctx.copy_framebuffer(self.prev_fbo, self.frame_fbo)
+        # A draw pass, not ctx.copy_framebuffer: on the Pi (V3D/GLES under X) the
+        # blit left later frames going to the wrong target, freezing the screen
+        # on the last frame before the first transition.
+        self.ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
+        self.prev_fbo.use()
+        self.ctx.viewport = (0, 0, *self.out_size)
+        self.frame_tex.use(0)
+        self.p_copy["tex"] = 0
+        self.v_copy.render(moderngl.TRIANGLE_STRIP)
 
     # ---- present --------------------------------------------------------
     def present(self, hud: pygame.Surface, *, time: float, accent=(0, 1, 0.25),

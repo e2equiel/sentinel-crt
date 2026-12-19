@@ -160,9 +160,16 @@ class OrbitalTracker:
 
     def start(self, interval_hours: float = 6.0):
         def loop():
-            while not self._stop.is_set():
+            # CelesTrak blocks clients that re-download the same TLE too often,
+            # so a restart reuses the on-disk copy while it is fresh.
+            try:
+                age = time.time() - self.cache.stat().st_mtime
+            except OSError:
+                age = float("inf")
+            wait = 0.0 if (self.sat is None or age > interval_hours * 3600) else interval_hours * 3600 - age
+            while not self._stop.wait(wait):
                 self.fetch()
-                self._stop.wait(interval_hours * 3600)
+                wait = interval_hours * 3600
         threading.Thread(target=loop, daemon=True, name="iss-tle").start()
 
     def stop(self):
