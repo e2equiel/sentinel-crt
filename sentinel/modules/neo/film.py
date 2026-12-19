@@ -107,17 +107,21 @@ class NeoView:
             ring_labels.append((name, (r * math.cos(a_eye), 0.0, r * math.sin(a_eye)), kit.dim(color)))
 
         # The rest of the week's flybys as faint markers at their own miss distance,
-        # spread round the plane by the golden angle.
-        for i, other in enumerate((upcoming or [])[1:40]):
-            km = float(other.get("miss_distance_km") or 0)
-            if km <= 0:
-                continue
-            r, a = r_vis(km), i * 2.39996 + 0.7
-            p = np.array([r * math.cos(a), 0.0, r * math.sin(a)])
-            k = 0.06
-            b.seg(tuple(p - (k, 0, 0)), tuple(p + (k, 0, 0)), [v * 0.6 for v in amber])
-            b.seg(tuple(p - (0, 0, k)), tuple(p + (0, 0, k)), [v * 0.6 for v in amber])
-
+        # spread round the plane by the golden angle. Built once per data refresh.
+        others = (upcoming or [])[1:40]
+        key = tuple(round(float(o.get("miss_distance_km") or 0)) for o in others)
+        if key != getattr(self, "_marks_key", None):
+            pts = []
+            for i, km in enumerate(key):
+                if km <= 0:
+                    continue
+                r, a = r_vis(km), i * 2.39996 + 0.7
+                x, z, k = r * math.cos(a), r * math.sin(a), 0.06
+                pts += [(x - k, 0, z), (x + k, 0, z), (x, 0, z - k), (x, 0, z + k)]
+            self._marks = np.asarray(pts, np.float32).reshape(-1, 3)
+            self._marks_key = key
+        if len(self._marks):
+            b._add(self._marks, [v * 0.6 for v in amber])
         if neo:
             d = r_vis(float(neo.get("miss_distance_km") or MOON_KM * 20))
             # Flyby path: a straight line tilted out of the plane, passing at distance d.
@@ -146,7 +150,7 @@ class NeoView:
         self.labels += ring_labels
 
         fov = 34
-        target = np.array([0.8, -0.3, 0.0], np.float32)
+        target = np.array([0.8, 0.5, 0.0], np.float32)
         dist = 19.5
         eye = np.array([target[0] + math.sin(self.yaw) * dist, 8.0, math.cos(self.yaw) * dist], np.float32)
         proj = perspective(fov, out_size[0] / out_size[1], 0.5, 100)
