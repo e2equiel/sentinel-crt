@@ -165,4 +165,5 @@ def main(raw, cands_path, out):
     print(atlas.size, Counter((p[0], p[1]) for p in placed))
 
 
-main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))

@@ -1,11 +1,17 @@
 # Face (assistant)
 
-A head assembled from pieces of public-domain portraits (Fayum mummy portraits,
-Rembrandt, daguerreotypes, Messerschmidt's character heads). Each feature is a
-flat textured plane stacked in depth, so the head shows parallax when it turns.
-It is meant to look a little wrong: pieces tremble, sometimes a feature from
-another face flashes in, the right eye blinks late, and the frame tears now
-and then.
+A 3D face mask stitched from public-domain portraits (Fayum mummy portraits,
+Rembrandt, a daguerreotype, Messerschmidt's character heads), inside a wireframe
+skull. All portraits are aligned to one template, so the mask is cut into cells
+and each cell shows a different stranger: eyes, nose and mouth each come from
+someone else, with visible stitches between them. It is meant to look a little
+wrong: patches flicker to other faces, holes open for a moment, the right eye
+blinks late, and the frame tears now and then. When someone arrives the face
+is cut anew and stitched in patch by patch.
+
+Gestures warp the texture rather than the geometry: lids close over the eyes,
+the eyes look around inside their sockets, brows lift and tilt, the mouth
+widens and curls, and the jaw drops to show the inside of a yawning mouth.
 
 ## Behaviour
 
@@ -51,4 +57,4 @@ data:
 ## Atlas
 
 `sentinel/assets/face/` — see its README for sources, licences and how to
-rebuild it with `scripts/build_face_atlas.py`.
+rebuild it with `scripts/build_face_textures.py`.

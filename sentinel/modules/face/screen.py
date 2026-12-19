@@ -19,7 +19,7 @@ import pygame
 from sentinel.core import ScreenModule
 from sentinel.ui import kit
 
-from .rig import EXPRESSIONS, GREETINGS, FaceRig, Speech, ease_toward, expression_for
+from .rig import EXPRESSIONS, GREETINGS, MAX_CELLS, FaceRig, Speech, ease_toward, expression_for
 
 try:  # OpenGL stack
     from .render import FaceRenderer
@@ -50,11 +50,10 @@ class FaceModule(ScreenModule):
         self.wander_next = 0.0
         self.blink_at = time.monotonic() + 2.0
         self.blink_lag = 0.07
-        self.jitter: dict = {}
-        self.jitter_next = 0.0
+        self.reveal_t0 = time.monotonic()
+        self.reveal_delay = [0.0] * MAX_CELLS
         self.tear_until = 0.0
         self.tear_next = time.monotonic() + 5.0
-        self.ghost = None
         self._subs = []
 
     # ------------------------------------------------------------------ config
@@ -81,8 +80,15 @@ class FaceModule(ScreenModule):
             self.app.header_title_text = "S.E.N.T.I.N.E.L. // ASSISTANT"
 
     def _new_face(self):
+        """Cut a new patchwork and stitch it in cell by cell, features last."""
         self.rig.assemble()
-        self.ghost = self.rig._pick("base", avoid=self.rig.parts["base"].src)
+        self.reveal_t0 = time.monotonic()
+        order = list(range(self.rig.n_cells()))
+        self.rng.shuffle(order)
+        order.sort(key=lambda i: self.rig.cell_kind[i] != "fill")
+        self.reveal_delay = [0.0] * MAX_CELLS
+        for rank, i in enumerate(order):
+            self.reveal_delay[i] = 0.25 + rank * 0.07 + self.rng.uniform(0, 0.05)
 
     # ------------------------------------------------------------------ inputs
     def _on_detection(self, payload) -> None:
@@ -163,14 +169,8 @@ class FaceModule(ScreenModule):
             self.blink_at = now + self.rng.uniform(2.0, 6.0)
             self.blink_lag = self.rng.uniform(0.03, 0.14)
 
-        # trembling pieces, swaps and the odd torn frame
-        if now > self.jitter_next:
-            self.jitter_next = now + self.rng.uniform(0.06, 0.16)
-            big = self.rng.random() < 0.05
-            self.jitter = {n: (self.rng.gauss(0, 0.004 + big * 0.02), self.rng.gauss(0, 0.004 + big * 0.015),
-                               self.rng.gauss(0, 0.01 + big * 0.05))
-                           for n in ("eye_l", "eye_r", "brow_l", "brow_r", "nose", "mouth")}
-        self.rig.tick_glitches(now)
+        # borrowed patches flicker, holes open, and now and then the frame tears
+        self.rig.tick(now)
         if now > self.tear_next:
             self.tear_until = now + self.rng.uniform(0.06, 0.2)
             self.tear_next = now + self.rng.uniform(3.0, 9.0)
@@ -196,16 +196,18 @@ class FaceModule(ScreenModule):
             "yaw": self.head[0] * 0.42,
             "pitch": -self.head[1] * 0.22,
             "roll": e["roll"] + math.sin(now * 0.6) * 0.015,
-            "gaze": (self.gaze[0] - self.head[0] * 0.5, self.gaze[1] - self.head[1] * 0.5),
+            # the shader's v axis points down
+            "gaze": (self.gaze[0] - self.head[0] * 0.5, -(self.gaze[1] - self.head[1] * 0.5)),
             "blink_l": self._blink(now),
             "blink_r": self._blink(now, self.blink_lag),
             "expr": e,
             "mouth": mouth,
         }
-        parts = {n: self.rig.part(n, now) for n in self.rig.parts}
+        since = now - self.reveal_t0
+        cell_on = [min(1.0, max(0.0, (since - d) / 0.45)) for d in self.reveal_delay]
         tear = 1.0 if now < self.tear_until else 0.0
         self.renderer.draw(gl, self._face_rect(), self.app.screen.get_size(), self.app.current_theme_color, pose,
-                           parts, self.ghost, self.jitter, tear, float(int(now * 20) % 97))
+                           self.rig, self.rig.faces_now(now), cell_on, tear, float(int(now * 20) % 97))
         return True
 
     def render(self, surface: pygame.Surface) -> None:  # pragma: no cover - Pygame rendering
@@ -236,7 +238,7 @@ class FaceModule(ScreenModule):
 
         # panel: how this face was put together
         panel = pygame.Rect(cr.right - PANEL_W, cr.top, PANEL_W, cr.height)
-        body = kit.panel(surface, panel, "ASSISTANT", color, t, code="FACE BUILD 0.3")
+        body = kit.panel(surface, panel, "ASSISTANT", color, t, code="FACE BUILD 0.4")
         y = body.top
         state = "LOCKED ON" if self.present else "SEARCHING"
         kit.text(surface, state, (body.left, y), kit.AMBER if self.present else color, "l")

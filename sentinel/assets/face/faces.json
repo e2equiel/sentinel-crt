@@ -1,0 +1,96 @@
+{
+ "cell": [
+  256,
+  320
+ ],
+ "cols": 6,
+ "rows": 2,
+ "ids": [
+  "000",
+  "003",
+  "010",
+  "018",
+  "021",
+  "046",
+  "096",
+  "190",
+  "191",
+  "007",
+  "038",
+  "203"
+ ],
+ "eye_l": [
+  0.330078125,
+  0.41875
+ ],
+ "eye_r": [
+  0.669921875,
+  0.41875
+ ],
+ "mouth": [
+  0.5,
+  0.703125
+ ],
+ "sources": {
+  "000": {
+   "title": "File:55-4-Fayum-Portrait-of-a-Woman-681x1024.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:55-4-Fayum-Portrait-of-a-Woman-681x1024.jpg",
+   "license": "Public domain"
+  },
+  "003": {
+   "title": "File:Boy with a Floral Garland in His Hair - Google Art Project.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Boy_with_a_Floral_Garland_in_His_Hair_-_Google_Art_Project.jpg",
+   "license": "Public domain"
+  },
+  "010": {
+   "title": "File:Fayum-79.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Fayum-79.jpg",
+   "license": "Public domain"
+  },
+  "018": {
+   "title": "File:Fayum mummy portrait (c. 100-120 AD) - British museum, EA63395.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Fayum_mummy_portrait_(c._100-120_AD)_-_British_museum,_EA63395.jpg",
+   "license": "Public domain"
+  },
+  "021": {
+   "title": "File:Fayum mummy portrait (c. 200) - Harvard Art Museums 1939.111.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Fayum_mummy_portrait_(c._200)_-_Harvard_Art_Museums_1939.111.jpg",
+   "license": "Public domain"
+  },
+  "046": {
+   "title": "File:Rembrandt - Retrato de Jovem com Corrente de Ouro (detalhe).jpeg",
+   "page": "https://commons.wikimedia.org/wiki/File:Rembrandt_-_Retrato_de_Jovem_com_Corrente_de_Ouro_(detalhe).jpeg",
+   "license": "Public domain"
+  },
+  "096": {
+   "title": "File:-Elderly Man; Full Face- MET 37.14.52.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:-Elderly_Man;_Full_Face-_MET_37.14.52.jpg",
+   "license": "CC0"
+  },
+  "190": {
+   "title": "File:Character Head 22.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Character_Head_22.jpg",
+   "license": "Public domain"
+  },
+  "191": {
+   "title": "File:Character Head 27.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Character_Head_27.jpg",
+   "license": "Public domain"
+  },
+  "007": {
+   "title": "File:EXERIA.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:EXERIA.jpg",
+   "license": "Public domain"
+  },
+  "038": {
+   "title": "File:Possibly Rembrandt or workshop - Self-portrait - WGA07937.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Possibly_Rembrandt_or_workshop_-_Self-portrait_-_WGA07937.jpg",
+   "license": "Public domain"
+  },
+  "203": {
+   "title": "File:Messerschmidt, Yawning.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Messerschmidt,_Yawning.jpg",
+   "license": "Public domain"
+  }
+ }
+}
