@@ -234,19 +234,35 @@ class SpaceWeatherModule(ScreenModule):
                 surface.fill(col, (chart.left + int(i * bw), chart.bottom - h, max(2, int(bw) - 2), h))
         pygame.draw.line(surface, kit.faint(color), (chart.left, chart.bottom), (chart.right, chart.bottom), 1)
         g5 = chart.bottom - int(5 / 9 * chart.height)
-        for x in range(chart.left, chart.right, 6):
+        for x in range(chart.left, chart.right - 18, 6):
             surface.fill(kit.dim(kit.AMBER), (x, g5, 3, 1))
-        y = chart.bottom + 8
+        kit.text(surface, "G1", (chart.right, g5), kit.dim(kit.AMBER), "xs", "midright")
+        kit.text(surface, "-3 D", (chart.left, chart.bottom + 2), kit.faint(color), "xs")
+        kit.text(surface, "NOW", (chart.right, chart.bottom + 2), kit.faint(color), "xs", "topright")
+        y = chart.bottom + 18
 
         # X-ray flux (log scale) and flare class
         flux = d["xray"]
         cls = flare_class(flux[-1] if flux else None)
         y = kit.kv(surface, body.left, y, body.width, "X-RAY CLASS", cls, color,
                    kit.AMBER if cls[:1] in "MX" else kit.INK, "m")
-        if flux:
+        # log flux against the flare classes: A B C M X are decades from 1e-8 W/m2
+        xr = pygame.Rect(body.left, y + 4, body.width - 14, 54)
+        lo, hi = -7.5, -3.5
+        ypos = lambda v: xr.bottom - (min(max(v, lo), hi) - lo) / (hi - lo) * xr.height  # noqa: E731
+        for dec, letter in zip(range(-7, -3), "BCMX"):
+            yy = int(ypos(dec))
+            hot = letter in "MX"
+            for x in range(xr.left, xr.right, 4):
+                surface.fill(kit.dim(kit.AMBER) if hot else kit.faint(color), (x, yy, 1, 1))
+            kit.text(surface, letter, (body.right, yy), kit.dim(kit.AMBER) if hot else kit.dim(color), "xs", "midright")
+        if len(flux) > 1:
             logs = [math.log10(max(f, 1e-9)) for f in flux]
-            kit.sparkline(surface, pygame.Rect(body.left, y, body.width, 22), logs, kit.dim(color), lo=-8.5, hi=-3.5)
-        y += 28
+            pts = [(xr.left + i / (len(logs) - 1) * xr.width, ypos(v)) for i, v in enumerate(logs)]
+            pygame.draw.lines(surface, color, False, pts, 1)
+        kit.text(surface, "-24 H", (xr.left, xr.bottom + 2), kit.faint(color), "xs")
+        kit.text(surface, "NOW", (xr.right, xr.bottom + 2), kit.faint(color), "xs", "topright")
+        y = xr.bottom + 20
         wind, mag = d["wind"], d["mag"]
         y = kit.kv(surface, body.left, y, body.width, "WIND SPEED", f"{wind.get('proton_speed', 0):.0f} KM/S", color, size="m")
         y = kit.kv(surface, body.left, y, body.width, "DENSITY", f"{wind.get('proton_density', 0):.1f} P/CM3", color, size="m")
