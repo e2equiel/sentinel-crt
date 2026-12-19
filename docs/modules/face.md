@@ -1,17 +1,22 @@
 # Face (assistant)
 
-A 3D face mask stitched from public-domain portraits (Fayum mummy portraits,
-Rembrandt, a daguerreotype, Messerschmidt's character heads), inside a wireframe
-skull. All portraits are aligned to one template, so the mask is cut into cells
-and each cell shows a different stranger: eyes, nose and mouth each come from
-someone else, with visible stitches between them. It is meant to look a little
-wrong: patches flicker to other faces, holes open for a moment, the right eye
-blinks late, and the frame tears now and then. When someone arrives the face
-is cut anew and stitched in patch by patch.
+A calm, synthetic head drawn as glowing contour lines, the way a 3D scanner
+sees a face: horizontal scan lines that bend over the brow, nose, lips and chin,
+with small dots riding on them. It is meant to feel almost human and a little
+off: perfectly symmetric, too smooth, with no human source behind it, as if
+the assistant had built a face for itself. The lines crawl slowly down the
+face, a brighter band sweeps over it every few seconds, and the right eye
+blinks a moment after the left one. When someone arrives the face is scanned
+in from the forehead down.
 
-Gestures warp the texture rather than the geometry: lids close over the eyes,
-the eyes look around inside their sockets, brows lift and tilt, the mouth
-widens and curls, and the jaw drops to show the inside of a yawning mouth.
+Everything is computed on the GPU from a few uniforms (`render.py`): the face
+is a height field defined in the vertex shader, expressions warp the template
+before the height is applied (brows lift and tilt, mouth corners curl, the jaw
+drops), and the eyes and mouth are drawn on top as almond lids, an iris ring
+with a bright pupil, and a pair of lip lines that part while talking. An
+invisible depth mesh hides the lines behind the nose when the head turns. The
+direction was chosen from a round of Gemini concept images (proposal 3,
+"contour lines").
 
 ## Behaviour
 
@@ -39,6 +44,8 @@ config:
   track_resolution: [1920, 1088]
   mirror: true                 # camera looks out of the screen
   present_timeout: 12          # seconds without a detection before it hides
+  scan_speed: 0.25             # how fast the scan lines crawl (rows per second)
+  reveal_seconds: 1.6          # scan-in time when someone arrives
 ```
 
 Frigate must have detection **enabled** on that camera.
@@ -53,8 +60,3 @@ data:
   topic: sentinel/face/say
   payload: "{{ reply }}"
 ```
-
-## Atlas
-
-`sentinel/assets/face/` — see its README for sources, licences and how to
-rebuild it with `scripts/build_face_textures.py`.

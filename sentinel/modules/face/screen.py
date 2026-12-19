@@ -1,4 +1,4 @@
-"""Face: the house assistant, a head assembled from pieces of public-domain portraits.
+"""Face: the house assistant, a calm synthetic head drawn as glowing contour lines.
 
 It appears when Frigate sees a person on ``track_camera`` (the camera on top
 of the TV), turns its head and eyes toward them and greets them. Anything
@@ -19,7 +19,7 @@ import pygame
 from sentinel.core import ScreenModule
 from sentinel.ui import kit
 
-from .rig import EXPRESSIONS, GREETINGS, MAX_CELLS, FaceRig, Speech, ease_toward, expression_for
+from .rig import EXPRESSIONS, GREETINGS, Speech, ease_toward, expression_for
 
 try:  # OpenGL stack
     from .render import FaceRenderer
@@ -34,7 +34,6 @@ class FaceModule(ScreenModule):
 
     def __init__(self, config: Optional[dict] = None) -> None:
         super().__init__(config=config)
-        self.rig = FaceRig()
         self.renderer = None
         self.rng = random.Random()
         self.speech: Optional[Speech] = None
@@ -51,9 +50,6 @@ class FaceModule(ScreenModule):
         self.blink_at = time.monotonic() + 2.0
         self.blink_lag = 0.07
         self.reveal_t0 = time.monotonic()
-        self.reveal_delay = [0.0] * MAX_CELLS
-        self.tear_until = 0.0
-        self.tear_next = time.monotonic() + 5.0
         self._subs = []
 
     # ------------------------------------------------------------------ config
@@ -80,15 +76,8 @@ class FaceModule(ScreenModule):
             self.app.header_title_text = "S.E.N.T.I.N.E.L. // ASSISTANT"
 
     def _new_face(self):
-        """Cut a new patchwork and stitch it in cell by cell, features last."""
-        self.rig.assemble()
+        """Scan the face in again from the forehead down."""
         self.reveal_t0 = time.monotonic()
-        order = list(range(self.rig.n_cells()))
-        self.rng.shuffle(order)
-        order.sort(key=lambda i: self.rig.cell_kind[i] != "fill")
-        self.reveal_delay = [0.0] * MAX_CELLS
-        for rank, i in enumerate(order):
-            self.reveal_delay[i] = 0.25 + rank * 0.07 + self.rng.uniform(0, 0.05)
 
     # ------------------------------------------------------------------ inputs
     def _on_detection(self, payload) -> None:
@@ -169,12 +158,6 @@ class FaceModule(ScreenModule):
             self.blink_at = now + self.rng.uniform(2.0, 6.0)
             self.blink_lag = self.rng.uniform(0.03, 0.14)
 
-        # borrowed patches flicker, holes open, and now and then the frame tears
-        self.rig.tick(now)
-        if now > self.tear_next:
-            self.tear_until = now + self.rng.uniform(0.06, 0.2)
-            self.tear_next = now + self.rng.uniform(3.0, 9.0)
-
     def _blink(self, now, lag=0.0) -> float:
         x = (now - self.blink_at - lag) / 0.16
         return max(0.0, 1.0 - abs(x * 2 - 1)) if 0 <= x <= 1 else 0.0
@@ -203,11 +186,9 @@ class FaceModule(ScreenModule):
             "expr": e,
             "mouth": mouth,
         }
-        since = now - self.reveal_t0
-        cell_on = [min(1.0, max(0.0, (since - d) / 0.45)) for d in self.reveal_delay]
-        tear = 1.0 if now < self.tear_until else 0.0
+        reveal = (now - self.reveal_t0 - 0.2) / float(self._cfg("reveal_seconds", 1.6)) * 1.1
         self.renderer.draw(gl, self._face_rect(), self.app.screen.get_size(), self.app.current_theme_color, pose,
-                           self.rig, self.rig.faces_now(now), cell_on, tear, float(int(now * 20) % 97))
+                           now, reveal=reveal, scan_speed=float(self._cfg("scan_speed", 0.25)))
         return True
 
     def render(self, surface: pygame.Surface) -> None:  # pragma: no cover - Pygame rendering
@@ -238,7 +219,7 @@ class FaceModule(ScreenModule):
 
         # panel: how this face was put together
         panel = pygame.Rect(cr.right - PANEL_W, cr.top, PANEL_W, cr.height)
-        body = kit.panel(surface, panel, "ASSISTANT", color, t, code="FACE BUILD 0.4")
+        body = kit.panel(surface, panel, "ASSISTANT", color, t, code="FACE BUILD 0.5")
         y = body.top
         state = "LOCKED ON" if self.present else "SEARCHING"
         kit.text(surface, state, (body.left, y), kit.AMBER if self.present else color, "l")
@@ -246,20 +227,22 @@ class FaceModule(ScreenModule):
         y = kit.kv(surface, body.left, y, body.width, "EXPRESSION", self.expr_name.upper(), color, size="s")
         y = kit.kv(surface, body.left, y, body.width, "GAZE",
                    f"{self.gaze[0]:+.2f} {self.gaze[1]:+.2f}", color, size="s")
-        y += 10
-        kit.text(surface, "RECONSTRUCTED FROM", (body.left, y), kit.dim(color), "xs")
+        mouth = self.speech.shape(now)[0] if self.speech else 0.0
+        y = kit.kv(surface, body.left, y, body.width, "VOICE", "SPEAKING" if self.speech else "IDLE", color, size="s")
+        y += 4
+        kit.meter(surface, pygame.Rect(body.left, y, body.width, 8), mouth, color)
+        y += 22
+        kit.text(surface, "DEPTH MODEL", (body.left, y), kit.dim(color), "xs")
         y += 16
-        for i, (lab, src) in enumerate(self.rig.credits()):
+        for i, (lab, val) in enumerate((("CONTOURS", "54"), ("SAMPLES", "8100"), ("SYMMETRY", "1.000"),
+                                        ("DONOR FACES", "NONE"))):
             if kit.ease(t, 0.3 + i * 0.12, 0.2) <= 0:
                 break
             kit.text(surface, lab, (body.left, y), kit.dim(color), "xs")
-            kit.text(surface, src, (body.right, y), color, "xs", "topright")
+            kit.text(surface, val, (body.right, y), color, "xs", "topright")
             y += 15
-        y += 8
-        kit.text(surface, "SOURCES: PUBLIC DOMAIN", (body.left, y), kit.faint(color), "xs")
-        kit.text(surface, "COMMONS.WIKIMEDIA.ORG", (body.left, y + 14), kit.faint(color), "xs")
 
         if self.present:
             app.status_line = f"PERSON IN FRONT OF THE SCREEN // EXPRESSION {self.expr_name.upper()}"
         else:
-            app.status_line = "WAITING FOR SOMEONE // FACE ASSEMBLED FROM PUBLIC-DOMAIN PORTRAITS"
+            app.status_line = "WAITING FOR SOMEONE // SYNTHETIC FACE, NO HUMAN SOURCE"

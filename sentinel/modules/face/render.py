@@ -1,358 +1,443 @@
-"""OpenGL drawing for the face: one 3D mask textured with a patchwork of portraits.
+"""OpenGL drawing for the face: a calm synthetic head drawn as glowing contour lines.
 
-The mask is a height field in the portraits' common template space (eyes and
-mouth at fixed points), so a single surface carries every feature exactly once.
-The fragment shader picks, per cell, which portrait to sample, draws the seams,
-and animates the face by warping where it samples: lids, gaze, brows, smile and
-jaw all move the picture, not the geometry. A wireframe skull and neck frame
-the mask, and the mask's own grid is drawn over it.
+The face is a smooth, symmetric height field computed in the vertex shader
+(no textures, no donor portraits). It is drawn the way a structured-light
+scanner sees a face: horizontal scan lines whose height shifts with depth, so
+they bend over the brow, nose, lips and chin. Small dots ride on the lines.
+
+Everything moves on the GPU from a handful of uniforms:
+
+* expressions warp the template (brows lift and tilt, mouth corners curl,
+  jaw drops) before the height is applied, so the lines follow the features;
+* the eyes are drawn on top: almond lids that close for blinks and squints,
+  an iris ring and a bright pupil that follow the gaze;
+* the mouth is a pair of lines that part while talking;
+* an invisible depth mesh hides the lines behind the nose when the head turns.
+
+Template space: ``u`` right, ``v`` down, both 0..1; eyes and mouth sit at the
+same points as before (``EL``, ``ER``, ``MV``).
 """
 
 from __future__ import annotations
 
-import json
 import math
 
 import moderngl
 import numpy as np
-import pygame
 
-from sentinel.gl.gfx import gl_mat, look_at, perspective
+from sentinel.gl.gfx import USE_ES, gl_mat, look_at, perspective
 
-from .rig import ASSETS, MAX_CELLS
-
-# template space: u right, v down (0..1), eyes and mouth from faces.json
-SX, SY, EYE_V = 1.47, 1.84, 0.419
-SIL_V = np.linspace(0.0, 1.0, 11)
-SIL_W = np.array([0.06, 0.30, 0.38, 0.41, 0.43, 0.425, 0.40, 0.355, 0.27, 0.12, -0.05])
+N_ROWS = 54          # scan lines across the face
+ROW_PTS = 150        # samples per scan line
+DOT_STEP = 11        # roughly one dot every N samples
+MESH_N = 56          # depth mesh resolution
+FEATURE_SEGS = 48    # samples per lid, lip or brow line
 
 COMMON = """
+const float SX = 1.47;
+const float SY = 1.84;
+const float EYE_V = 0.419;
 const vec2 EL = vec2(0.33, 0.419);
 const vec2 ER = vec2(0.67, 0.419);
-const vec2 MO = vec2(0.5, 0.703);
-const float SW[11] = float[11](0.06, 0.30, 0.38, 0.41, 0.43, 0.425, 0.40, 0.355, 0.27, 0.12, -0.05);
-float sil(vec2 p) {
-    float t = clamp(p.y, 0.0, 0.999) * 10.0;
-    int i = int(t);
-    float w = mix(SW[i], SW[i + 1], t - float(i));
-    w += 0.008 * sin(p.y * 41.0 + 1.3) + 0.005 * sin(p.y * 97.0);
-    return smoothstep(0.0, 0.025, w - abs(p.x - 0.5)) * smoothstep(0.0, 0.03, p.y - 0.01);
-}
-"""
+const float MV = 0.735;
+const float EA = 0.080;          // eye half width (u)
+const float MW = 0.135;          // mouth half width (u)
+const float IRU = 0.019;         // iris radius (u)
+const float IRV = 0.0152;        // iris radius (v): round in world space
+// face half width (u) every 0.1 in v: temples, cheekbones, jaw angle, square chin
+const float SW[11] = float[11](0.30, 0.35, 0.375, 0.385, 0.40, 0.405, 0.39, 0.355, 0.31, 0.235, 0.16);
 
-FACE_VS = """
-in vec3 in_pos;
-in vec3 in_n;
-in vec2 in_uv;
-uniform mat4 mvp;
-uniform mat4 model;
-out vec2 uv;
-out float shade;
-void main() {
-    vec3 n = normalize(mat3(model) * in_n);
-    shade = 0.5 + 0.5 * max(dot(n, normalize(vec3(-0.35, 0.45, 1.0))), 0.0);
-    uv = in_uv;
-    gl_Position = mvp * vec4(in_pos, 1.0);
-}
-"""
-
-FACE_FS = COMMON + """
-uniform sampler2D faces;
-uniform sampler2D cells;
-uniform vec2 grid;
-uniform int cell_face[32];
-uniform float cell_gain[32];
-uniform float cell_on[32];
-uniform int open_face;
-uniform vec3 tint;
-uniform float open_k;
-uniform float wide;
-uniform float curve;
-uniform vec2 brow;      // lift per eye (uv)
-uniform float tilt;     // + inner ends up
+uniform vec2 brow;      // lift per eye (v units)
+uniform float tilt;     // + inner brow ends up
+uniform float curve;    // + smile, - frown
+uniform float open_k;   // jaw open 0..1
+uniform float wide;     // mouth width factor
 uniform vec2 lid;       // 0 open .. 1 shut, per eye
-uniform float eye_zoom;
-uniform vec2 gaze;
-uniform float tear;
-uniform float seed;
-in vec2 uv;
-in float shade;
-out vec4 frag;
+uniform float eye_open; // >1 wide eyes
+uniform vec2 gaze;      // -1..1, v axis down
+uniform float shear;    // how much depth lifts a scan line
+uniform float relief;   // feature depth on top of the base dome
 
-float hash(float n) { return fract(sin(n) * 43758.5453); }
+float g2(vec2 d, vec2 s) { vec2 k = d / s; return exp(-dot(k, k)); }
 
-vec2 cell_uv(int f, vec2 p) {
-    p = clamp(p, vec2(0.004), vec2(0.996));
-    float c = mod(float(f), grid.x);
-    float r = floor(float(f) / grid.x);
-    return (vec2(c, r) + p) / grid;
+float halfw(float v) {
+    float t = clamp(v, 0.0, 0.999) * 10.0;
+    int i = int(t);
+    return mix(SW[i], SW[i + 1], t - float(i));
 }
 
-vec2 eye_warp(vec2 p, vec2 e, float side, float b, float l) {
-    // brow: lift the band above the eye, inner end more or less than the outer one
-    vec2 q = p - (e + vec2(0.0, -0.075));
-    float gb = exp(-q.x * q.x / 0.0081 - q.y * q.y / 0.0016);
-    float inner = clamp(q.x * side / 0.09, -1.0, 1.0);
-    p.y += (b + tilt * 0.012 * inner) * gb;
-    // eye: zoom (wide open), gaze, lids
-    q = p - e;
-    float ge = smoothstep(1.0, 0.55, length(q / vec2(0.09, 0.05)));
-    q /= 1.0 + (eye_zoom - 1.0) * ge;
-    q -= gaze * vec2(0.022, 0.012) * ge;
-    p = e + q;
-    float top = e.y - 0.034, bot = e.y + 0.028;
-    float hx = smoothstep(0.1, 0.06, abs(q.x));
-    if (hx > 0.0 && p.y > top && p.y < bot) {
-        float line = top + l * (bot - top);
-        float y;
-        if (p.y < line) y = top - 0.008 - (line - p.y) * 0.5;            // upper lid skin
-        else y = bot - (bot - p.y) * (bot - top) / max(bot - line, 1e-3); // squeezed eye
-        p.y = mix(p.y, y, hx);
-    }
-    return p;
+float sil(vec2 p) {
+    float dx = p.x - 0.5;
+    float top = 0.03 + 0.5 * dx * dx;      // forehead edge: a wide arc, not a dome
+    float bottom = 0.925 - 1.1 * dx * dx;   // the face ends at the chin: no neck
+    return smoothstep(0.0, 0.03, halfw(p.y) - abs(dx)) * smoothstep(top, top + 0.05, p.y)
+         * smoothstep(bottom, bottom - 0.03, p.y);
 }
 
-void main() {
-    vec2 p = uv;
-    if (tear > 0.0) {
-        float band = floor(p.y * 14.0);
-        float h = hash(band * 7.13 + seed);
-        if (h > 0.6) p.x += (h - 0.6) * tear * 0.15;
-    }
-    // mouth width and corners
-    vec2 d = p - MO;
-    float gm = exp(-d.x * d.x / 0.0121 - d.y * d.y / 0.0025);
-    p.x = MO.x + d.x / (1.0 + (wide - 1.0) * gm);
-    p.y += curve * 0.03 * min(d.x * d.x / 0.0064, 1.5) * gm;
-    // jaw: everything under the lip line drops; the gap shows the inside of a mouth
-    float D = open_k * 0.075 * exp(-d.x * d.x / 0.0144);
-    bool inside = false;
-    float t = 0.0;
-    if (p.y > MO.y) {
-        if (p.y < MO.y + D && D > 0.002) { inside = true; t = (p.y - MO.y) / D; }
-        else p.y -= D;
-    }
-    p = eye_warp(p, EL, 1.0, brow.x, lid.x);
-    p = eye_warp(p, ER, -1.0, brow.y, lid.y);
+float groove(vec2 q, vec2 a, vec2 b, float w) {   // a soft valley along a segment
+    vec2 ab = b - a;
+    float h = clamp(dot(q - a, ab) / dot(ab, ab), 0.0, 1.0);
+    vec2 d = q - a - ab * h;
+    return exp(-dot(d, d) / (w * w));
+}
 
-    float a = sil(p);
-    if (a < 0.02) discard;
-    float lum;
-    if (inside) {
-        vec2 s = vec2(MO.x + (p.x - MO.x) * 0.8, MO.y - 0.035 + t * 0.09);
-        lum = texture(faces, cell_uv(open_face, s)).r * 0.75 * smoothstep(0.0, 0.15, min(t, 1.0 - t) + 0.05);
-    } else {
-        vec4 c = texture(cells, p);
-        int cell = int(c.r * 255.0 + 0.5);
-        int f = cell_face[cell];
-        float on = cell_on[cell];
-        if (f < 0 || hash(floor(p.y * 160.0) + float(cell) * 3.1) > on) discard;
-        lum = texture(faces, cell_uv(f, p)).r * cell_gain[cell];
-        float stitch = c.g * step(0.45, fract((p.x + p.y) * 70.0));
-        lum = mix(lum, 1.0, stitch * 0.5);
+// base: rounded across, following the silhouette; forehead and chin slope back
+float base_h(vec2 p) {
+    float dx = (p.x - 0.5) / (halfw(p.y) + 0.04);
+    return 0.50 * sqrt(max(1.0 - dx * dx, 0.0))
+         - 0.16 * pow(smoothstep(0.32, 0.0, p.y), 1.5) - 0.10 * smoothstep(0.76, 0.95, p.y);
+}
+
+float height(vec2 p) {
+    float x = (p.x - 0.5) * SX;
+    float y = (EYE_V - p.y) * SY;
+    float ax = abs(x);
+    float base = base_h(p);
+    float z = 0.0;
+    z += 0.07 * g2(vec2(ax - 0.25, y - 0.16), vec2(0.20, 0.06));     // brow ridge
+    z += 0.03 * g2(vec2(x, y - 0.12), vec2(0.07, 0.06));             // between the brows
+    z -= 0.10 * g2(vec2(ax - 0.25, y - 0.01), vec2(0.16, 0.10));     // eye socket
+    z += 0.07 * g2(vec2(ax - 0.25, y), vec2(0.085, 0.055));          // eyeball
+    z -= 0.04 * g2(vec2(ax - 0.52, y - 0.15), vec2(0.08, 0.15));     // temples
+    z += 0.08 * g2(vec2(ax - 0.36, y + 0.16), vec2(0.13, 0.09));     // cheekbones
+    z -= 0.05 * g2(vec2(ax - 0.38, y + 0.40), vec2(0.12, 0.12));     // hollow under them
+    // nose: a ridge that widens and rises toward the tip
+    float k = clamp((0.05 - y) / 0.38, 0.0, 1.0);
+    float sx = mix(0.05, 0.09, k);
+    z += mix(0.03, 0.13, k) * exp(-(x / sx) * (x / sx)) * smoothstep(0.14, 0.0, y) * smoothstep(-0.46, -0.33, y);
+    z += 0.07 * g2(vec2(x, y + 0.35), vec2(0.08, 0.06));             // tip
+    z += 0.05 * g2(vec2(ax - 0.10, y + 0.38), vec2(0.06, 0.05));     // wings
+    z -= 0.03 * g2(vec2(ax - 0.06, y + 0.41), vec2(0.03, 0.02));     // nostrils
+    z -= 0.03 * g2(vec2(x, y + 0.43), vec2(0.12, 0.03));             // under the nose
+    z -= 0.035 * groove(vec2(ax, y), vec2(0.15, -0.39), vec2(0.27, -0.63), 0.035);  // nose-to-mouth folds
+    z += 0.012 * g2(vec2(ax - 0.025, y + 0.48), vec2(0.012, 0.045)); // philtrum
+    // lips and chin
+    z += 0.065 * g2(vec2(x, y + 0.55), vec2(0.20, 0.03));
+    z += 0.015 * g2(vec2(ax - 0.04, y + 0.535), vec2(0.035, 0.015)); // cupid's bow
+    z += 0.07 * g2(vec2(x, y + 0.635), vec2(0.17, 0.04));
+    z -= 0.045 * g2(vec2(x, y + 0.582), vec2(0.23, 0.012));
+    z -= 0.035 * g2(vec2(x, y + 0.71), vec2(0.14, 0.03));
+    z += 0.08 * g2(vec2(x, y + 0.83), vec2(0.14, 0.06));
+    z += max(curve, 0.0) * 0.04 * g2(vec2(ax - 0.30, y + 0.38), vec2(0.12, 0.10));  // smiling cheeks
+    return base + relief * z;
+}
+
+float mouth_c(float t) { return MV - curve * 0.028 * t * t; }
+float mouth_up(float t) { return mouth_c(t) - open_k * 0.018 * max(1.0 - t * t, 0.0); }
+float mouth_lo(float t) { return mouth_c(t) + open_k * 0.06 * pow(max(1.0 - t * t, 0.0), 0.8); }
+
+// expressions move the template before the height is applied
+vec2 warp(vec2 p) {
+    vec2 q = p;
+    for (int i = 0; i < 2; i++) {
+        vec2 e = i == 0 ? EL : ER;
+        float side = i == 0 ? -1.0 : 1.0;
+        vec2 d = p - (e + vec2(0.0, -0.08));
+        float gb = exp(-d.x * d.x / 0.010 - d.y * d.y / 0.0025);
+        float inner = clamp(-d.x * side / 0.09, -1.0, 1.0);
+        q.y -= (brow[i] + tilt * 0.012 * inner) * gb;
     }
-    // the CRT blooms bright greens: keep the mid-tones down so the features read
-    lum = pow(smoothstep(0.04, 1.0, clamp(lum, 0.0, 1.0)), 1.35) * 0.78;
-    frag = vec4(tint * lum * shade, a);
+    vec2 m = p - vec2(0.5, MV);
+    float w = MW * wide;
+    float tm = clamp(m.x / w, -1.4, 1.4);
+    float near = exp(-m.y * m.y / 0.004) * exp(-pow(max(abs(m.x) - w, 0.0), 2.0) / 0.003);
+    q.y -= curve * 0.028 * tm * tm * near;
+    q.x += m.x * (wide - 1.0) * 0.8 * near;
+    float jaw = smoothstep(MV - 0.005, MV + 0.05, p.y) * (1.0 - smoothstep(0.30, 0.46, abs(m.x)));
+    q.y += open_k * 0.06 * jaw;
+    q.y -= open_k * 0.018 * exp(-pow((p.y - (MV - 0.025)) / 0.02, 2.0)) * exp(-m.x * m.x / 0.02);
+    q.y -= max(curve, 0.0) * 0.012 * exp(-pow(abs(m.x) - 0.17, 2.0) / 0.006 - pow(p.y - 0.60, 2.0) / 0.006);
+    return q;
+}
+
+float lid_shape(float t, float side) {
+    float b = max(1.0 - t * t, 0.0);
+    return pow(b, 0.7) * (1.0 - 0.15 * t * side);
+}
+float lid_lo(float t, float side, vec2 e) { return e.y + 0.020 * lid_shape(t, side) * (0.9 + 0.1 * eye_open); }
+float lid_up(float t, float side, vec2 e, float l) {
+    return mix(e.y - 0.036 * eye_open * lid_shape(t, side), lid_lo(t, side, e) - 0.002, l);
+}
+
+// 1 inside the open part of an eye
+float eye_inside(vec2 q, float margin) {
+    for (int i = 0; i < 2; i++) {
+        vec2 e = i == 0 ? EL : ER;
+        float side = i == 0 ? -1.0 : 1.0;
+        float t = (q.x - e.x) / EA;
+        if (abs(t) < 1.0 && q.y > lid_up(t, side, e, lid[i]) + margin && q.y < lid_lo(t, side, e) - margin) return 1.0;
+    }
+    return 0.0;
+}
+
+float mouth_inside(vec2 q) {
+    if (open_k < 0.02) return 0.0;
+    float t = (q.x - 0.5) / (MW * wide);
+    return (abs(t) < 1.0 && q.y > mouth_up(t) && q.y < mouth_lo(t)) ? 1.0 : 0.0;
 }
 """
 
-LINE_VS = """
-in vec3 in_pos;
-in vec3 in_uva;          // uv in template space (or -1 for the skull), alpha
+VS = COMMON + """
+in vec3 in_a;
 uniform mat4 mvp;
-out vec3 uva;
-void main() {
-    uva = in_uva;
-    gl_Position = mvp * vec4(in_pos, 1.0);
-}
-"""
+uniform int mode;          // 0 scan lines/dots, 1 depth mesh, 2 features
+uniform float phase;       // scan lines crawl down slowly
+uniform float point_size;
+uniform float gain;
+uniform float scan;        // a brighter band sweeping down
+uniform float reveal;      // v below which the face is drawn (intro)
+out float a;
 
-LINE_FS = COMMON + """
+void main() {
+    vec2 q;
+    vec2 p;
+    float z;
+    float alpha = 1.0;
+    if (mode == 0) {
+        p = vec2(in_a.x, (in_a.y + phase) / float(%(rows)d));
+        q = warp(p);
+        z = height(p) + 0.004;
+        alpha = sil(p) * (1.0 - eye_inside(q, -0.003)) * (1.0 - mouth_inside(q));
+        // shade by the surface slope: light from the upper left, grooves go dark
+        float dzu = (height(p + vec2(0.006, 0.0)) - height(p - vec2(0.006, 0.0))) / (0.012 * SX);
+        float dzv = (height(p + vec2(0.0, 0.006)) - height(p - vec2(0.0, 0.006))) / (0.012 * SY);
+        vec3 n = normalize(vec3(-dzu, dzv, 1.0));
+        alpha *= clamp(0.42 + 0.75 * max(dot(n, normalize(vec3(-0.35, 0.45, 0.82))), 0.0), 0.34, 1.1);
+        alpha *= 1.0 + 0.7 * exp(-pow((p.y - scan) / 0.025, 2.0));
+    } else if (mode == 1) {
+        p = in_a.xy;
+        q = warp(p);
+        z = height(p);
+        alpha = 0.0;
+    } else {
+        int k = int(in_a.y + 0.5);
+        float t = in_a.x;
+        float side = in_a.z;
+        vec2 e = side < 0.0 ? EL : ER;
+        float l = side < 0.0 ? lid.x : lid.y;
+        if (k == 0) {                       // upper lid
+            q = vec2(e.x + t * EA, lid_up(t, side, e, l));
+            z = height(q) + 0.014;
+        } else if (k == 1) {                // lower lid
+            q = vec2(e.x + t * EA, lid_lo(t, side, e));
+            z = height(q) + 0.014;
+            alpha = 0.8;
+        } else if (k <= 4) {                // iris, inner ring, pupil
+            float r = k == 2 ? 1.0 : (k == 3 ? 0.45 : 0.0);
+            vec2 c = e + clamp(gaze, -1.0, 1.0) * vec2(0.030, 0.012);
+            q = c + r * vec2(IRU * cos(t), IRV * sin(t));
+            z = height(e) + 0.035;
+            alpha = eye_inside(q, 0.0015) * (k == 4 ? 1.6 : (k == 2 ? 0.95 : 0.5));
+        } else if (k <= 8) {                // mouth lines and lip outlines
+            float b = max(1.0 - t * t, 0.0);
+            float y;
+            if (k == 5) y = mouth_up(t);
+            else if (k == 6) y = mouth_lo(t);
+            else if (k == 7) y = mouth_c(t) - 0.030 * pow(b, 0.6) * (1.0 - 0.3 * exp(-t * t / 0.015)) - open_k * 0.018 * b;
+            else y = mouth_c(t) + 0.040 * pow(b, 0.7) + open_k * 0.06 * pow(b, 0.8);
+            q = vec2(0.5 + t * MW * wide * (k >= 7 ? 1.08 : 1.0), y);
+            z = height(vec2(q.x, MV + (y - MV) * 0.5)) + 0.012;
+            alpha = k < 7 ? 1.0 : 0.4;
+        } else if (k == 11) {               // lid crease
+            q = vec2(e.x + t * EA * 1.05, e.y - 0.030 * eye_open * lid_shape(t, side) - 0.014);
+            z = height(q) + 0.012;
+            alpha = 0.35 * smoothstep(1.0, 0.5, abs(t));
+        } else if (k == 12) {               // under the lower lid
+            q = vec2(e.x + t * EA * 0.9 - side * 0.005, lid_lo(t, side, e) + 0.014);
+            z = height(q) + 0.012;
+            alpha = 0.25 * smoothstep(1.0, 0.4, abs(t));
+        } else if (k == 13) {               // nostril wing
+            float th = t * 1.3;
+            p = vec2(0.5 + side * (0.045 + 0.02 * cos(th)), 0.628 + 0.014 * sin(th));
+            q = warp(p);
+            z = height(p) + 0.012;
+            alpha = 0.55;
+        } else if (k == 14) {               // nose-to-mouth fold
+            float u = (t + 1.0) * 0.5;
+            p = vec2(0.5 + side * (0.088 + 0.07 * u + 0.012 * sin(3.1416 * u)), 0.62 + 0.13 * u);
+            q = warp(p);
+            z = height(p) + 0.012;
+            alpha = 0.3 * smoothstep(0.0, 0.25, u) * smoothstep(1.0, 0.7, u);
+        } else {                            // brows: two thin strokes
+            float off = k == 9 ? 0.0 : 0.007;
+            p = vec2(e.x + t * 0.085 + side * 0.01, e.y - 0.078 - off - 0.014 * (1.0 - t * t));
+            q = warp(p);
+            z = height(p) + 0.01;
+            alpha = (k == 9 ? 0.8 : 0.4) * smoothstep(1.0, 0.55, abs(t));
+        }
+    }
+    alpha *= smoothstep(reveal, reveal - 0.04, q.y);
+    // the dome bends the scan lines a lot, small features only gently, so lines never fold over
+    float zb = base_h(q);
+    gl_Position = mvp * vec4((q.x - 0.5) * SX, (EYE_V - q.y) * SY + shear * zb + 0.6 * shear * (z - zb), z, 1.0);
+    gl_PointSize = point_size;
+    a = alpha * gain;
+}
+""" % {"rows": N_ROWS}
+
+FS = """
 uniform vec3 tint;
-in vec3 uva;
+in float a;
 out vec4 frag;
 void main() {
-    float a = uva.z;
-    if (uva.x >= 0.0) a *= max(sil(uva.xy), 0.0);
     if (a < 0.01) discard;
-    frag = vec4(tint, a);
+    frag = vec4(tint * min(a, 1.6), clamp(a, 0.0, 1.0));
 }
 """
 
+DEPTH_FS = """
+in float a;
+out vec4 frag;
+void main() { frag = vec4(0.0); }
+"""
 
-def sil_np(u, v):
-    w = np.interp(v, SIL_V, SIL_W)
-    return w - np.abs(u - 0.5)
+# feature kinds (see the vertex shader)
+(LID_UP, LID_LO, IRIS, IRIS_IN, PUPIL, MOUTH_UP, MOUTH_LO, LIP_UP, LIP_LO, BROW_A, BROW_B,
+ CREASE, UNDER_EYE, NOSTRIL, FOLD) = range(15)
 
 
-def to_xy(u, v):
-    return (u - 0.5) * SX, -(v - EYE_V) * SY
-
-
-def height(X, Y):
-    """Head-unit depth of the mask: a curved front with brow, sockets, nose, lips and chin."""
-    g = lambda x0, y0, sx, sy: np.exp(-((X - x0) / sx) ** 2 - ((Y - y0) / sy) ** 2)  # noqa: E731
-    z = 0.55 * np.sqrt(np.clip(1 - (X / 0.8) ** 2, 0, 1)) - 0.16 * (Y + 0.2) ** 2
-    t = np.clip(-Y / 0.29, 0, 1)
-    ridge = (0.03 + 0.15 * t) * np.exp(-(X / (0.05 + 0.05 * t)) ** 2)
-    ridge *= np.where(Y < -0.29, np.exp(-((Y + 0.29) / 0.05) ** 2), 1.0) * (Y < 0.08)
-    z += ridge
-    for s in (-1, 1):
-        z += 0.04 * g(s * 0.09, -0.27, 0.05, 0.05)       # nostril wings
-        z -= 0.07 * g(s * 0.25, 0.0, 0.11, 0.07)         # eye sockets
-        z += 0.03 * g(s * 0.25, 0.14, 0.15, 0.04)        # brow ridge
-        z += 0.03 * g(s * 0.38, -0.17, 0.1, 0.1)         # cheekbones
-    z += 0.05 * g(0, -0.52, 0.16, 0.06)                  # lips
-    z += 0.035 * g(0, -0.8, 0.13, 0.07)                  # chin
-    return z - 0.35
+def _strip_pairs(n: int, start: int = 0, closed: bool = False):
+    idx = [(start + i, start + i + 1) for i in range(n - 1)]
+    if closed:
+        idx.append((start + n - 1, start))
+    return idx
 
 
 class FaceRenderer:
+    """GPU resources for the contour face; one instance per GL context."""
+
     def __init__(self, gl):
-        ctx = gl.ctx
-        self.ctx = ctx
-        self.prog = gl.program(FACE_VS, FACE_FS)
-        self.lprog = gl.program(LINE_VS, LINE_FS)
-        meta = json.loads((ASSETS / "faces.json").read_text())
-        img = pygame.image.load(str(ASSETS / "faces.png"))
-        w, h = img.get_size()
-        rgba = np.frombuffer(pygame.image.tobytes(img, "RGBA"), np.uint8).reshape(h, w, 4)
-        self.faces = ctx.texture((w, h), 1, np.ascontiguousarray(rgba[:, :, 0]).tobytes(), alignment=1)
-        self.faces.filter = (moderngl.LINEAR, moderngl.LINEAR)
-        self.grid = (float(meta["cols"]), float(meta["rows"]))
-        self.cells = None
-        self.cells_version = -1
-        self._build_mesh(ctx)
-        self._build_lines(ctx)
-        self.mvp = np.eye(4, dtype=np.float32)
+        ctx = self.ctx = gl.ctx
+        self.prog = gl.program(VS, FS)
+        self.depth_prog = gl.program(VS, DEPTH_FS)
 
-    # ------------------------------------------------------------------ geometry
-    def _build_mesh(self, ctx):
-        nu, nv = 49, 81
-        us, vs = np.linspace(0.0, 1.0, nu), np.linspace(0.0, 1.0, nv)
-        U, V = np.meshgrid(us, vs)
-        X, Y = to_xy(U, V)
-        Z = height(X, Y)
-        dzy, dzx = np.gradient(Z, Y[:, 0], X[0, :])
-        n = np.dstack([-dzx, -dzy, np.ones_like(Z)])
-        n /= np.linalg.norm(n, axis=2, keepdims=True)
-        verts = np.dstack([X, Y, Z, n, U, V]).reshape(-1, 8).astype(np.float32)
-        # keep triangles near the silhouette (with room for the jaw to drop)
-        keep = (np.maximum(sil_np(U, V), sil_np(U, np.maximum(V - 0.09, 0))) > -0.03)
-        idx = []
-        for j in range(nv - 1):
-            for i in range(nu - 1):
-                if keep[j, i] or keep[j + 1, i] or keep[j, i + 1] or keep[j + 1, i + 1]:
-                    a = j * nu + i
-                    idx += [a, a + 1, a + nu, a + 1, a + nu + 1, a + nu]
-        self.vbo = ctx.buffer(verts.tobytes())
-        self.ibo = ctx.buffer(np.array(idx, np.int32).tobytes())
-        self.vao = ctx.vertex_array(self.prog, [(self.vbo, "3f 3f 2f", "in_pos", "in_n", "in_uv")], self.ibo)
-        self._mesh = (U, V, X, Y, Z, n)
+        # scan lines: (u, row index); one extra row above and below for the crawl
+        us = np.linspace(0.08, 0.92, ROW_PTS, dtype=np.float32)
+        rows = np.arange(-1, N_ROWS + 1, dtype=np.float32)
+        U, R = np.meshgrid(us, rows)
+        verts = np.dstack([U, R, np.zeros_like(U)]).reshape(-1, 3).astype(np.float32)
+        lines, dots = [], []
+        for j in range(len(rows)):
+            lines += _strip_pairs(ROW_PTS, j * ROW_PTS)
+            dots += [j * ROW_PTS + i for i in range((j * 7) % DOT_STEP, ROW_PTS, DOT_STEP + (j * 5) % 4)]
+        self.row_vbo = ctx.buffer(verts.tobytes())
+        self.row_lines = self._vao(self.prog, self.row_vbo, np.array(lines, np.int32))
+        self.row_dots = self._vao(self.prog, self.row_vbo, np.array(dots, np.int32))
 
-    def _build_lines(self, ctx):
-        U, V, X, Y, Z, n = self._mesh
-        segs = []
+        # depth mesh over the template
+        g = np.linspace(0.0, 1.0, MESH_N, dtype=np.float32)
+        GU, GV = np.meshgrid(g, g)
+        mesh = np.dstack([GU, GV, np.zeros_like(GU)]).reshape(-1, 3).astype(np.float32)
+        tri = []
+        for j in range(MESH_N - 1):
+            for i in range(MESH_N - 1):
+                a = j * MESH_N + i
+                tri += [a, a + 1, a + MESH_N, a + 1, a + MESH_N + 1, a + MESH_N]
+        self.mesh_vbo = ctx.buffer(mesh.tobytes())
+        self.mesh = self._vao(self.depth_prog, self.mesh_vbo, np.array(tri, np.int32))
 
-        def add(pts, uva):
-            for k in range(len(pts) - 1):
-                segs.append(np.concatenate([pts[k], uva[k]]))
-                segs.append(np.concatenate([pts[k + 1], uva[k + 1]]))
+        # features: (t, kind, side)
+        feat, flines, fpoints = [], [], []
+        ts = np.linspace(-1.0, 1.0, FEATURE_SEGS)
+        ang = np.linspace(0.0, 2 * math.pi, FEATURE_SEGS, endpoint=False)
 
-        off = 0.006
-        P = np.dstack([X, Y, Z]) + n * off
-        for i in range(0, U.shape[1], 3):           # mask grid: columns
-            add(P[:, i], np.c_[U[:, i], V[:, i], np.full(len(U), 0.1)])
-        for j in range(0, U.shape[0], 4):           # rows
-            add(P[j], np.c_[U[j], V[j], np.full(U.shape[1], 0.1)])
-        # skull and neck, behind the mask
-        cx, cy, cz, rx, ry, rz = 0.0, 0.12, -0.42, 0.72, 0.98, 0.62
-        th = np.linspace(0, 2 * math.pi, 49)
-        for lat in np.linspace(-60, 75, 10):
-            la = math.radians(lat)
-            pts = np.c_[cx + rx * math.cos(la) * np.sin(th), np.full(len(th), cy + ry * math.sin(la)),
-                        cz + rz * math.cos(la) * np.cos(th)]
-            add(pts, np.c_[np.full(len(th), -1.0), np.zeros(len(th)), np.full(len(th), 0.3)])
-        ph = np.linspace(-math.pi / 2, math.pi * 0.45, 25)
-        for lon in np.linspace(0, 2 * math.pi, 17)[:-1]:
-            pts = np.c_[cx + rx * np.cos(ph) * math.sin(lon), cy + ry * np.sin(ph), cz + rz * np.cos(ph) * math.cos(lon)]
-            add(pts, np.c_[np.full(len(ph), -1.0), np.zeros(len(ph)), np.full(len(ph), 0.3)])
-        for lon in np.linspace(0, 2 * math.pi, 13)[:-1]:  # neck
-            x, z = 0.3 * math.sin(lon), -0.5 + 0.28 * math.cos(lon)
-            add(np.array([[x, -0.7, z], [x * 1.25, -1.7, z]]), np.array([[-1, 0, 0.25], [-1, 0, 0.0]]))
-        arr = np.array(segs, np.float32)
-        # drop skull lines that would sit in front of the mask
-        mid = (arr[0::2, :3] + arr[1::2, :3]) / 2
-        skull = arr[0::2, 3] < 0
-        u = mid[:, 0] / SX + 0.5
-        v = EYE_V - mid[:, 1] / SY
-        front = skull & (mid[:, 2] > -0.25) & (sil_np(u, np.clip(v, 0, 1)) > -0.04) & (v > -0.02) & (v < 1.0)
-        keep = np.repeat(~front, 2)
-        arr = arr[keep]
-        self.lbo = ctx.buffer(arr.tobytes())
-        self.lvao = ctx.vertex_array(self.lprog, [(self.lbo, "3f 3f", "in_pos", "in_uva")])
+        def add(params, kind, side, closed=False):
+            start = len(feat)
+            feat.extend((float(t), float(kind), float(side)) for t in params)
+            flines.extend(_strip_pairs(len(params), start, closed))
+
+        for side in (-1.0, 1.0):
+            add(ts, LID_UP, side)
+            add(ts, LID_LO, side)
+            add(ang, IRIS, side, closed=True)
+            add(ang[::2], IRIS_IN, side, closed=True)
+            add(ts, BROW_A, side)
+            add(ts, BROW_B, side)
+            for kind in (CREASE, UNDER_EYE, NOSTRIL, FOLD):
+                add(ts, kind, side)
+            fpoints.append(len(feat))
+            feat.append((0.0, float(PUPIL), side))
+        for kind in (MOUTH_UP, MOUTH_LO, LIP_UP, LIP_LO):
+            add(ts, kind, 0.0)
+        self.feat_vbo = ctx.buffer(np.array(feat, np.float32).tobytes())
+        self.feat_lines = self._vao(self.prog, self.feat_vbo, np.array(flines, np.int32))
+        self.feat_points = self._vao(self.prog, self.feat_vbo, np.array(fpoints, np.int32))
+
+    def _vao(self, prog, vbo, idx):
+        ibo = self.ctx.buffer(np.ascontiguousarray(idx, np.int32).tobytes())
+        return self.ctx.vertex_array(prog, [(vbo, "3f", "in_a")], ibo)
 
     # ------------------------------------------------------------------ frame
-    def draw(self, gl, rect, out_size, color, pose: dict, rig, cell_faces, cell_on, tear: float, seed: float) -> None:
+    def draw(self, gl, rect, out_size, color, pose: dict, now: float, reveal: float = 2.0,
+             scan_speed: float = 0.25, shear: float = 0.55, relief: float = 1.25) -> None:
         W, H = out_size
         proj = perspective(30, W / H, 0.5, 30)
         shift = np.eye(4, dtype=np.float32)
         shift[0, 3] = rect.centerx / W * 2 - 1
         shift[1, 3] = 1 - rect.centery / H * 2
-        view = look_at(np.array([0, 0, 6.1], np.float32), np.array([0, -0.05, 0], np.float32))
+        # fit the face to the rect's height (the face is ~2.1 world units tall)
+        dist = 2.25 / (2 * math.tan(math.radians(15)) * max(rect.height / H, 0.2))
+        view = look_at(np.array([0, 0.02, dist], np.float32), np.array([0, 0.02, 0], np.float32))
         cy, sy = math.cos(pose["yaw"]), math.sin(pose["yaw"])
         cp, sp = math.cos(pose["pitch"]), math.sin(pose["pitch"])
         cr, sr = math.cos(pose["roll"]), math.sin(pose["roll"])
         ry = np.array([[cy, 0, sy, 0], [0, 1, 0, 0], [-sy, 0, cy, 0], [0, 0, 0, 1]], np.float32)
         rx = np.array([[1, 0, 0, 0], [0, cp, -sp, 0], [0, sp, cp, 0], [0, 0, 0, 1]], np.float32)
         rz = np.array([[cr, -sr, 0, 0], [sr, cr, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], np.float32)
-        model = ry @ rx @ rz
-        self.mvp = shift @ proj @ view @ model
+        centre = np.eye(4, dtype=np.float32)
+        centre[1, 3] = -0.05  # turn around the middle of the face, not the eye line
+        mvp = shift @ proj @ view @ ry @ rx @ rz @ centre
 
-        ctx = self.ctx
-        if self.cells is None:
-            self.cells = ctx.texture((rig.cells.shape[1], rig.cells.shape[0]), 2, rig.cells.tobytes(), alignment=1)
-            self.cells.filter = (moderngl.NEAREST, moderngl.NEAREST)
-            self.cells_version = rig.version
-        elif self.cells_version != rig.version:
-            self.cells.write(rig.cells.tobytes())
-            self.cells_version = rig.version
-
-        gl.begin_scene(hi=True, clip=rect)
-        ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
-        ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
-        tint = tuple(c / 255 for c in color)
         e = pose["expr"]
         m_open, m_wide = pose["mouth"]
-        pr = self.prog
-        self.faces.use(0)
-        self.cells.use(1)
-        pr["faces"] = 0
-        pr["cells"] = 1
-        pr["grid"].value = self.grid
-        pr["mvp"].write(gl_mat(self.mvp))
-        pr["model"].write(gl_mat(model))
-        pr["cell_face"].value = [int(f) for f in cell_faces[:MAX_CELLS]]
-        pr["cell_gain"].value = [float(g) for g in rig.cell_gain[:MAX_CELLS]]
-        pr["cell_on"].value = [float(o) for o in cell_on[:MAX_CELLS]]
-        pr["open_face"].value = int(rig.open_face)
-        pr["tint"].value = tint
-        pr["open_k"].value = float(max(m_open, e["open"]))
-        pr["wide"].value = float(m_wide)
-        pr["curve"].value = float(e["curve"])
-        lift = e["brow"] * 0.4
-        pr["brow"].value = (lift + e["asym"] * 0.012, lift)
-        pr["tilt"].value = float(e["tilt"])
         squint = max(0.0, 1.0 - e["eye"]) * 0.9
-        pr["lid"].value = (min(1.0, squint + pose["blink_l"]), min(1.0, squint + pose["blink_r"]))
-        pr["eye_zoom"].value = float(max(1.0, e["eye"]))
-        pr["gaze"].value = tuple(float(g) for g in pose["gaze"])
-        pr["tear"].value = float(tear)
-        pr["seed"].value = float(seed)
-        self.vao.render(moderngl.TRIANGLES)
+        lift = e["brow"] * 0.5
+        uniforms = {
+            "brow": (lift + e["asym"] * 0.012, lift),
+            "tilt": float(e["tilt"]),
+            "curve": float(e["curve"]) + 0.15,  # a faint resting smile
+            "open_k": float(min(1.0, max(m_open, e["open"]))),
+            "wide": float(m_wide),
+            "lid": (min(1.0, squint + pose["blink_l"]), min(1.0, squint + pose["blink_r"])),
+            "eye_open": float(max(1.0, e["eye"])),
+            "gaze": tuple(float(g) for g in pose["gaze"]),
+            "shear": float(shear),
+            "relief": float(relief),
+            "reveal": float(reveal),
+        }
 
-        self.lprog["mvp"].write(gl_mat(self.mvp))
-        self.lprog["tint"].value = tint
-        self.lvao.render(moderngl.LINES)
+        ctx = self.ctx
+        gl.begin_scene(hi=True, clip=rect)
+        ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
+        if not USE_ES:
+            ctx.enable(moderngl.PROGRAM_POINT_SIZE)
+        ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+
+        for prog in (self.depth_prog, self.prog):
+            prog["mvp"].write(gl_mat(mvp))
+            for k, v in uniforms.items():
+                u = prog.get(k, None)  # the depth pass may optimise some away
+                if u is not None:
+                    u.value = v
+        self.depth_prog["mode"].value = 1
+        self.mesh.render(moderngl.TRIANGLES)
+
+        pr = self.prog
+        pr["tint"].value = tuple(c / 255 for c in color)
+        pr["phase"].value = (now * scan_speed) % 1.0
+        pr["scan"].value = ((now / 7.0) % 1.0) * 1.6 - 0.3
+        px = max(2.0, H / 240.0)
+        pr["mode"].value = 0
+        pr["gain"].value = 1.1
+        pr["point_size"].value = 1.0
+        self.row_lines.render(moderngl.LINES)
+        pr["gain"].value = 1.3
+        pr["point_size"].value = px
+        self.row_dots.render(moderngl.POINTS)
+        ctx.disable(moderngl.DEPTH_TEST)  # eyes, brows and mouth always sit on top
+        pr["mode"].value = 2
+        pr["gain"].value = 1.0
+        pr["point_size"].value = px * 1.8
+        self.feat_lines.render(moderngl.LINES)
+        self.feat_points.render(moderngl.POINTS)
         ctx.disable(moderngl.BLEND)
