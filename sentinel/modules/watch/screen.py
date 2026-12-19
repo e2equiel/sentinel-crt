@@ -233,7 +233,7 @@ class WatchModule(ScreenModule):
             zone = zs[0] + (f" +{len(zs) - 1}" if len(zs) > 1 else "") if zs else ""
             score = e.get("score") or 0
             live = e.get("end_time") is None
-            line = f"{ts}  {cam:<12}  {label:<10} {score * 100:3.0f}%  {zone[:14]}"
+            line = f"{ts}  {cam:<12}  {label:<10} {score * 100:3.0f}%  {zone[:8 if live else 14]}"
             kit.text(surface, line, (cr.left, log_top + i * 14), kit.INK if live or i == 0 else kit.dim(color) if i > 2 else color, "xs")
             if live and kit.blink(t, 2):
                 kit.text(surface, "ACTIVE", (mx.right, log_top + i * 14), kit.AMBER, "xs", "topright")
