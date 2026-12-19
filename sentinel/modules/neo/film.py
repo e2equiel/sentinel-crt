@@ -61,14 +61,20 @@ def _size_ref(d_m: float) -> str:
 class NeoView:
     def __init__(self):
         self.globe: Optional[Globe] = None
-        self.yaw = 0.6
+        self.yaw = 0.5
+        self._t = 0.0
         self.mvp = np.eye(4, dtype=np.float32)
         self.labels = []
 
     def update(self, dt: float):
-        self.yaw += dt * 0.07
+        # Sway instead of orbiting: from this arc the flyby always shows to the
+        # side of Earth, so the closest-approach point and its labels never sit
+        # in front of the globe.
+        self._t += dt
+        self.yaw = 0.5 + 0.3 * math.sin(self._t * 0.09)
 
-    def render_gl(self, gl, neo: Optional[dict], color, rect: pygame.Rect, out_size, clip=None) -> bool:
+    def render_gl(self, gl, neo: Optional[dict], color, rect: pygame.Rect, out_size, clip=None,
+                  upcoming: Optional[List[dict]] = None) -> bool:
         if self.globe is None:
             self.globe = Globe(gl.ctx, color)
         c = [v / 255 for v in color]
@@ -92,8 +98,25 @@ class NeoView:
         for ld, k in ((10, 0.22), (100, 0.14)):
             b.polyline(_ring(128) * r_vis(MOON_KM * ld), [v * k for v in c])
 
-        self.labels = [("EARTH", (0.0, -1.45, 0.0), color), ("MOON", (moon[0], 0.2, moon[2]), color),
-                       ("10 LD", (r_vis(MOON_KM * 10), 0.05, 0.0), kit.dim(color))]
+        # Labels in priority order: render_hud skips any that would overlap one drawn before it.
+        self.labels = [("EARTH", (0.0, -1.45, 0.0), color), ("MOON", (moon[0], 0.35, moon[2]), color)]
+        a_eye = math.atan2(math.cos(self.yaw), math.sin(self.yaw)) + 0.55  # ring side facing the camera
+        ring_labels = []
+        for ld, name in ((1, "1 LD"), (10, "10 LD"), (100, "100 LD")):
+            r = r_vis(MOON_KM * ld) + 0.12
+            ring_labels.append((name, (r * math.cos(a_eye), 0.0, r * math.sin(a_eye)), kit.dim(color)))
+
+        # The rest of the week's flybys as faint markers at their own miss distance,
+        # spread round the plane by the golden angle.
+        for i, other in enumerate((upcoming or [])[1:40]):
+            km = float(other.get("miss_distance_km") or 0)
+            if km <= 0:
+                continue
+            r, a = r_vis(km), i * 2.39996 + 0.7
+            p = np.array([r * math.cos(a), 0.0, r * math.sin(a)])
+            k = 0.06
+            b.seg(tuple(p - (k, 0, 0)), tuple(p + (k, 0, 0)), [v * 0.6 for v in amber])
+            b.seg(tuple(p - (0, 0, k)), tuple(p + (0, 0, k)), [v * 0.6 for v in amber])
 
         if neo:
             d = r_vis(float(neo.get("miss_distance_km") or MOON_KM * 20))
@@ -117,13 +140,15 @@ class NeoView:
             f = np.linspace(0, 1, 21)[:, None] * ca
             b._add(np.stack([f[:-1], f[1:]], 1)[::2].reshape(-1, 3), [v * 0.7 for v in amber])
             b.seg(tuple(ca + (0, 0.25, 0)), tuple(ca - (0, 0.25, 0)), amber)
-            self.labels += [("CLOSEST APPROACH", tuple(ca + (0, 0.9, 0)), kit.AMBER),
-                            (str(neo.get("name", "")).strip("() ").upper(), tuple(pos + (0.25, 0.25, 0)), kit.INK)]
+            self.labels = [(str(neo.get("name", "")).strip("() ").upper(), tuple(pos + (0.25, 0.3, 0)), kit.INK),
+                           (f"CLOSEST {neo.get('miss_distance_ld', 0):.1f} LD", tuple(ca + (0, 0.7, 0)), kit.AMBER)] \
+                + self.labels
+        self.labels += ring_labels
 
         fov = 34
-        target = np.array([1.2, 0.0, 0.0], np.float32)
-        dist = 17.5
-        eye = np.array([target[0] + math.sin(self.yaw) * dist, 7.5, math.cos(self.yaw) * dist], np.float32)
+        target = np.array([0.8, -0.3, 0.0], np.float32)
+        dist = 19.5
+        eye = np.array([target[0] + math.sin(self.yaw) * dist, 8.0, math.cos(self.yaw) * dist], np.float32)
         proj = perspective(fov, out_size[0] / out_size[1], 0.5, 100)
         shift = np.eye(4, dtype=np.float32)
         shift[0, 3] = rect.centerx / out_size[0] * 2 - 1
@@ -140,10 +165,17 @@ class NeoView:
         t = app.section_time
         cr = app.content_rect
         size = surface.get_size()
+        taken: list = []
         for text, p, col in self.labels:
             sp = project(self.mvp, p, size)
-            if sp and cr.collidepoint(sp):
-                kit.text(surface, text, sp, col, "xs", "center")
+            if not sp or not cr.collidepoint(sp):
+                continue
+            box = pygame.Rect(0, 0, kit.text_width(text, "xs") + 6, 16)
+            box.center = sp
+            if box.collidelist(taken) >= 0:
+                continue
+            taken.append(box)
+            kit.text(surface, text, sp, col, "xs", "center")
 
         panel = pygame.Rect(cr.right - 214, cr.top, 214, cr.height)
         body = kit.panel(surface, panel, "TARGET", color, t, code="NEO // 7 DAY WINDOW")

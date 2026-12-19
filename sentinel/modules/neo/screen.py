@@ -68,7 +68,8 @@ class NeoTrackerModule(ScreenModule):
         clip = pygame.Rect(cr.left, cr.top, cr.width - 222, cr.height)
         rect = pygame.Rect(cr.left, cr.top, cr.width - 222, cr.height - 118)
         return self._view.render_gl(gl, self.neo_tracker.get_closest_neo_data(), self.app.current_theme_color,
-                                    rect, self.app.screen.get_size(), clip=clip)
+                                    rect, self.app.screen.get_size(), clip=clip,
+                                    upcoming=self.neo_tracker.get_upcoming())
 
     def update(self, dt: float) -> None:
         if self._view is not None:
