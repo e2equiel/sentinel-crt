@@ -56,6 +56,33 @@ def _age(date: str) -> str:
     return f"{days}D {hours:02d}H AGO" if days else f"{hours}H {int(s % 3600 // 60):02d}M AGO"
 
 
+SHORTEN = [("PRESCRIBED FIRE", "RX BURN"), ("TROPICAL CYCLONE", "CYCLONE"), ("TROPICAL STORM", "T.STORM"),
+           ("WILDFIRE", "FIRE"), ("VOLCANO", "VOLC"), ("ICEBERG", "BERG")]
+
+
+def short_title(e: dict) -> str:
+    """Event name without the noise: quakes keep magnitude and place, others drop the category word."""
+    title = " ".join(str(e.get("title", "?")).upper().split())
+    mag = e.get("magnitude")
+    if mag is not None:
+        place = title.split(" OF ", 1)[1] if " OF " in title else title.split(" - ")[-1]
+        return f"M{float(mag):.1f} {place}"
+    for a, b in SHORTEN:
+        title = title.replace(a, b)
+    return title
+
+
+def clip_words(text: str, n: int) -> str:
+    """Cut at a word boundary so nothing ends mid-word."""
+    if len(text) <= n:
+        return text
+    cut = text[:n + 1].rsplit(" ", 1)[0]
+    if "," in cut:  # "KIMBE, PAPUA NEW" -> "KIMBE": never half a place name
+        cut = cut.rsplit(",", 1)[0]
+    cut = cut.rstrip(",;- ")
+    return cut if len(cut) >= n * 0.35 else text[:n]
+
+
 def _fmt_latlon(lat: float, lon: float) -> str:
     return f"{abs(lat):05.2f}{'N' if lat >= 0 else 'S'} {abs(lon):06.2f}{'E' if lon >= 0 else 'W'}"
 
@@ -112,11 +139,11 @@ class EonetView:
             col = amber if sel else c
             mag = e.get("magnitude")
             if mag:  # earthquakes: concentric rings sized by magnitude
-                rr = 0.5 + (mag - 4.0) * 0.9
+                rr = 2.2 + max(0.0, mag - 4.0) * 1.6
                 batch.surface_circle(lat, lon, rr, col, n=20)
                 batch.surface_circle(lat, lon, rr * 0.5, col, n=12)
                 continue
-            batch.surface_circle(lat, lon, 1.6 if sel else 1.0, col, n=16)
+            batch.surface_circle(lat, lon, 2.6 if sel else 1.8, col, n=16)
             if sel:
                 phase = (t * 0.8) % 1.0
                 batch.surface_circle(lat, lon, 2 + 9 * phase, [v * (1 - phase) for v in amber], n=40)
@@ -151,8 +178,7 @@ class EonetView:
         content = kit.panel(surface, left, "EVENT FEED", color, t, code=f"{len(ev):02d} ACTIVE")
         rows = []
         for e, lat, lon in ev:
-            title = e.get("title", "?").upper()
-            rows.append((f"{_code(e.get('category', '')):<4} {title[:21]}", ""))
+            rows.append((f"{_code(e.get('category', '')):<4} {clip_words(short_title(e), 21)}", ""))
         kit.list_rows(surface, content.inflate(0, -30).move(0, -15), rows, color, t, selected=self.sel, row_h=19)
 
         # category tally at the bottom of the feed
@@ -183,7 +209,7 @@ class EonetView:
         if ease_in > 0:
             kit.text(surface, _code(e.get("category", "")) + " // " + e.get("category", "").upper(),
                      (card.left + 10, card.top + 6), kit.AMBER, "s")
-            kit.text(surface, kit.typed(e.get("title", "").upper()[:26], st, 0.4, 60),
+            kit.text(surface, kit.typed(clip_words(short_title(e), 22), st, 0.4, 60),
                      (card.left + 10, card.top + 24), kit.INK, "m")
             kit.text(surface, _fmt_latlon(lat, lon), (card.left + 10, card.top + 50), color, "s")
             kit.text(surface, _age(e.get("date", "")), (card.right - 10, card.top + 50), color, "s", "topright")
