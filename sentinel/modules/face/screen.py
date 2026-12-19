@@ -188,7 +188,7 @@ class FaceModule(ScreenModule):
         }
         reveal = (now - self.reveal_t0 - 0.2) / float(self._cfg("reveal_seconds", 1.6)) * 1.1
         self.renderer.draw(gl, self._face_rect(), self.app.screen.get_size(), self.app.current_theme_color, pose,
-                           now, reveal=reveal, scan_speed=float(self._cfg("scan_speed", 0.25)))
+                           now, reveal=reveal)
         return True
 
     def render(self, surface: pygame.Surface) -> None:  # pragma: no cover - Pygame rendering
@@ -219,7 +219,7 @@ class FaceModule(ScreenModule):
 
         # panel: how this face was put together
         panel = pygame.Rect(cr.right - PANEL_W, cr.top, PANEL_W, cr.height)
-        body = kit.panel(surface, panel, "ASSISTANT", color, t, code="FACE BUILD 0.5")
+        body = kit.panel(surface, panel, "ASSISTANT", color, t, code="FACE BUILD 0.6")
         y = body.top
         state = "LOCKED ON" if self.present else "SEARCHING"
         kit.text(surface, state, (body.left, y), kit.AMBER if self.present else color, "l")
@@ -234,7 +234,7 @@ class FaceModule(ScreenModule):
         y += 22
         kit.text(surface, "DEPTH MODEL", (body.left, y), kit.dim(color), "xs")
         y += 16
-        for i, (lab, val) in enumerate((("CONTOURS", "54"), ("SAMPLES", "8100"), ("SYMMETRY", "1.000"),
+        for i, (lab, val) in enumerate((("CONTOURS", "164"), ("POINTS", "1533"), ("SYMMETRY", "1.000"),
                                         ("DONOR FACES", "NONE"))):
             if kit.ease(t, 0.3 + i * 0.12, 0.2) <= 0:
                 break

@@ -1,22 +1,26 @@
 # Face (assistant)
 
-A calm, synthetic head drawn as glowing contour lines, the way a 3D scanner
-sees a face: horizontal scan lines that bend over the brow, nose, lips and chin,
+A calm, synthetic head drawn as glowing contour lines: lines that run across
+the forehead, wrap around the eyes, follow the nose and close around the lips,
 with small dots riding on them. It is meant to feel almost human and a little
-off: perfectly symmetric, too smooth, with no human source behind it, as if
-the assistant had built a face for itself. The lines crawl slowly down the
-face, a brighter band sweeps over it every few seconds, and the right eye
-blinks a moment after the left one. When someone arrives the face is scanned
-in from the forehead down.
+off, as if the assistant had built a face for itself. A brighter band sweeps
+over it every few seconds and the right eye blinks a moment after the left
+one. When someone arrives the face is scanned in from the forehead down.
 
-Everything is computed on the GPU from a few uniforms (`render.py`): the face
-is a height field defined in the vertex shader, expressions warp the template
-before the height is applied (brows lift and tilt, mouth corners curl, the jaw
-drops), and the eyes and mouth are drawn on top as almond lids, an iris ring
-with a bright pupil, and a pair of lip lines that part while talking. An
-invisible depth mesh hides the lines behind the nose when the head turns. The
-direction was chosen from a round of Gemini concept images (proposal 3,
-"contour lines").
+The lines are traced from the chosen concept image (Gemini, proposal 3,
+"contour lines", a synthetic face with no human source) and stored as
+polylines in `sentinel/assets/face/contours.npz`. On the GPU (`render.py`)
+they sit on a smooth height field, so they turn with the head, and the
+expressions warp them (brows lift and tilt, mouth corners curl, the jaw drops).
+The eyes and mouth are drawn on top as almond lids, an iris ring with a bright
+pupil, and a pair of lip lines that part while talking. An invisible depth mesh
+hides the lines behind the nose when the head turns.
+
+To rebuild the lines from the concept image (not kept in the repository):
+
+```bash
+python scripts/trace_face_contours.py .cache-gl/face-proposals/3-contour-lines.jpeg
+```
 
 ## Behaviour
 
@@ -44,7 +48,6 @@ config:
   track_resolution: [1920, 1088]
   mirror: true                 # camera looks out of the screen
   present_timeout: 12          # seconds without a detection before it hides
-  scan_speed: 0.25             # how fast the scan lines crawl (rows per second)
   reveal_seconds: 1.6          # scan-in time when someone arrives
 ```
 
