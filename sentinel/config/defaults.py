@@ -81,13 +81,18 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "meteo": {
+        "module": "sentinel.modules.meteo:MeteoModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 
 DEFAULT_PRIORITIES = {
     "timeout_seconds": 15,
     "idle": {
-        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather"],
+        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo"],
         "dwell_seconds": 20,
     },
     "rules": [
@@ -105,6 +110,11 @@ DEFAULT_PRIORITIES = {
             "when": {"module": "orbital", "state": "overhead"},
             "weight": 60,
             "screen": "orbital",
+        },
+        {
+            "when": {"module": "meteo", "state": "severe"},
+            "weight": 70,
+            "screen": "meteo",
         },
         {
             "when": {"module": "space_weather", "state": "storm"},

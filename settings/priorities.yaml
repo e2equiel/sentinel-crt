@@ -9,6 +9,7 @@ idle:
     - eonet_globe
     - orbital
     - space_weather
+    - meteo
   dwell_seconds: 20
 rules:
   - when:
@@ -33,3 +34,8 @@ rules:
       state: storm
     weight: 40
     screen: space_weather
+  - when:
+      module: meteo
+      state: severe
+    weight: 70
+    screen: meteo
