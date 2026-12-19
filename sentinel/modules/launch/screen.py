@@ -165,28 +165,35 @@ class LaunchModule(ScreenModule):
         t = time.monotonic()
         c = [v / 255 for v in color]
         amber = [v / 255 for v in kit.AMBER]
+        # pads and the ascent path only change with the selection: build them once, reveal per frame
+        key = (tuple((l["lat"], l["lon"], l["orbit"]) for l in located[:6]), self.sel, tuple(color))
+        if key != getattr(self, "_geo_key", None):
+            static = LineBatch()
+            for i, l in enumerate(located[:6]):
+                sel = i == self.sel
+                static.surface_circle(l["lat"], l["lon"], 1.6 if sel else 0.9, amber if sel else c, n=14)
+            path = None
+            if located:
+                l = located[self.sel % len(located)]
+                static.seg(xyz(l["lat"], l["lon"], 1.0), xyz(l["lat"], l["lon"], 1.06), [1, 1, 1])
+                # notional ascent: eastward-ish (prograde), climbing
+                bearing = 90 + (35 if l["orbit"] in ("SSO", "PO", "POLAR") else 0) * (1 if l["lat"] < 0 else -1)
+                if l["orbit"] in ("SSO", "PO", "POLAR"):
+                    bearing = 180 - 10 if l["lat"] > 0 else 10
+                path = np.array([xyz(*_dest(l["lat"], l["lon"], bearing, 30 * k / 36), 1.0 + 0.16 * math.sqrt(k / 36))
+                                 for k in range(37)], np.float32)
+            self._geo_key, self._geo = key, (list(static.chunks), static.count, path)
+        chunks, count, path = self._geo
         b = LineBatch()
-        for i, l in enumerate(located[:6]):
-            sel = i == self.sel
-            b.surface_circle(l["lat"], l["lon"], 1.6 if sel else 0.9, amber if sel else c, n=14)
+        b.chunks, b.count = list(chunks), count
         if located:
-            l = located[self.sel]
+            l = located[self.sel % len(located)]
             phase = (t * 0.6) % 1.0
             b.surface_circle(l["lat"], l["lon"], 2 + 8 * phase, [v * (1 - phase) for v in amber], n=36)
-            # notional ascent: eastward-ish (prograde), climbing, drawn growing over the dwell
-            bearing = 90 + (35 if l["orbit"] in ("SSO", "PO", "POLAR") else 0) * (1 if l["lat"] < 0 else -1)
-            if l["orbit"] in ("SSO", "PO", "POLAR"):
-                bearing = 180 - 10 if l["lat"] > 0 else 10
             grow = min(1.0, (t - self.sel_t) / 3.0)
-            pts = []
-            n = 36
-            for k in range(int(n * grow) + 1):
-                u = k / n
-                la, lo = _dest(l["lat"], l["lon"], bearing, 30 * u)
-                pts.append(xyz(la, lo, 1.0 + 0.16 * math.sqrt(u)))
-            if len(pts) > 1:
-                b.polyline(np.array(pts), amber)
-            b.seg(xyz(l["lat"], l["lon"], 1.0), xyz(l["lat"], l["lon"], 1.06), [1, 1, 1])
+            m = int(36 * grow) + 1
+            if path is not None and m > 1:
+                b.polyline(path[:m], amber)
         self.model = facing_rotation(self.view_lat, self.view_lon)
         dist = camera_distance(min(rect.height, rect.width) * 0.38, out[1], 36)
         eye = np.array([0.0, 0.0, dist], np.float32)
