@@ -11,6 +11,7 @@ read clearly on the CRT. Layout:
 
 from __future__ import annotations
 
+import random
 import time
 from collections import deque
 from typing import Optional
@@ -62,6 +63,10 @@ class CameraView:
         self.activity = deque([0.0] * 120, maxlen=120)
         self._events_seen = 0.0
         self.last_capture_t = 0.0
+        self._grid = None          # cached grid layer (pygame surface)
+        self._grid_key = None
+        self._grid_next = 0.0
+        self._grid_since = None    # when the current zoom started, for the fade-in
 
     @staticmethod
     def layout(cr: pygame.Rect) -> pygame.Rect:
@@ -107,6 +112,81 @@ class CameraView:
         self.vao.render(moderngl.TRIANGLE_STRIP)
         return True
 
+    # ---------------------------------------------------------------- analysis grid
+    CELL = 32
+
+    def _grid_layer(self, video: pygame.Rect, focus, color, target) -> pygame.Surface:
+        """Analysis grid over the zoomed video, rebuilt twice a second.
+
+        Cells near the subject stay clear; further out they fill with a dot
+        screen, then a diagonal hatch, with a ragged random edge that shifts on
+        every rebuild so the overlay looks like it is still working the image.
+        A few cells around the subject flash as "sampled". Column letters and
+        row numbers run along the edges.
+        """
+        now = time.monotonic()
+        key = (video.size, tuple(color))
+        if self._grid is not None and key == self._grid_key and now < self._grid_next:
+            return self._grid
+        self._grid_key, self._grid_next = key, now + 0.5
+        cell = self.CELL
+        layer = pygame.Surface(video.size, pygame.SRCALPHA, 32)
+        line_c = (*color, 120)
+        dot_c = (*color, 150)
+        hatch_c = (*color, 110)
+        fx, fy = focus
+        cols, rows = video.width // cell + 1, video.height // cell + 1
+        reach = max(video.width, video.height) * 0.75
+        rng = random.Random(int(now * 2))
+        for r in range(rows):
+            for c in range(cols):
+                x0, y0 = c * cell, r * cell
+                d = ((x0 + cell / 2 - fx) ** 2 + (y0 + cell / 2 - fy) ** 2) ** 0.5 / reach
+                jitter = rng.random() * 0.25
+                if d > 0.78 + jitter:
+                    for k in range(-cell, cell, 6):  # diagonal hatch
+                        pygame.draw.line(layer, hatch_c, (x0 + k, y0 + cell), (x0 + k + cell, y0), 1)
+                elif d > 0.46 + jitter:
+                    for yy in range(y0 + 3, y0 + cell, 6):  # dot screen
+                        for xx in range(x0 + 3 + (yy // 6 % 2) * 3, x0 + cell, 6):
+                            layer.fill(dot_c, (xx, yy, 2, 2))
+                elif d < 0.3 and rng.random() < 0.14:  # sampled cell near the subject
+                    pygame.draw.rect(layer, (*color, 170), (x0 + 2, y0 + 2, cell - 3, cell - 3), 2)
+        # clip the patterns to whole cells only, then the grid lines (2 px horizontals for interlace)
+        for c in range(1, cols):
+            layer.fill(line_c, (c * cell, 0, 1, video.height))
+        for r in range(1, rows):
+            layer.fill(line_c, (0, r * cell, video.width, 2))
+        lab = kit.dim(color)
+        for c in range(cols - 1):
+            kit.text(layer, chr(65 + c % 26), (c * cell + cell // 2, video.height - 15), lab, "xs", "midtop")
+        for r in range(1, rows - 1):
+            kit.text(layer, f"{r:02d}", (4, r * cell + 4), lab, "xs")
+        self._grid = layer
+        return layer
+
+    def _draw_grid(self, surface, controller, video: pygame.Rect, color, t):
+        zr = controller.current_zoom_rect
+        if not controller.show_zoom_grid or not zr.w or not zr.h:
+            self._grid_since = None
+            return
+        now = time.monotonic()
+        if self._grid_since is None:
+            self._grid_since = now
+        target = controller.zoom_target
+        focus = (video.width / 2, video.height / 2)
+        if target and target.get("box"):
+            b = target["box"]
+            focus = (((b[0] + b[2]) / 2 - zr.x) * video.width / zr.w, ((b[1] + b[3]) / 2 - zr.y) * video.height / zr.h)
+        layer = self._grid_layer(video, focus, color, target)
+        # fade in with the zoom, row by row from the top
+        p = kit.ease(now - self._grid_since, 0, 0.6)
+        h = int(video.height * p)
+        if h > 0:
+            surface.blit(layer, video.topleft, pygame.Rect(0, 0, video.width, h))
+            if p < 1:
+                surface.fill((*color, 255), (video.left, video.top + h - 2, video.width, 2))
+
     # ---------------------------------------------------------------- HUD
     def render_hud(self, surface, app, controller, video: pygame.Rect, camera_name: str,
                    mqtt_status: str, video_status: str):
@@ -121,6 +201,8 @@ class CameraView:
             kit.text(surface, kit.typed("NO VIDEO SIGNAL", t, 0.3), video.center, color, "l", "center")
             kit.text(surface, f"FEED {video_status.upper()}", (video.centerx, video.centery + 26), kit.dim(color), "s", "center")
         kit.brackets(surface, video.inflate(8, 8), color, arm=16, progress=kit.ease(t, 0, 0.4))
+        if has_video:
+            self._draw_grid(surface, controller, video, accent, t)
 
         # dark plate behind the top line keeps the tag readable on bright video
         # (and hides the NVR's own burned-in timestamp)

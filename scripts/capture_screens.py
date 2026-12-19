@@ -58,14 +58,16 @@ def save_frame(app, path: Path) -> None:
         pygame.display.flip = real_flip
 
 
-def demo_detection(app, t):
-    """A fake Frigate 'person' walking across the frame, inside a warning zone."""
+def demo_detection(app, t, in_zone=True):
+    """A fake Frigate 'person' walking across the frame (inside a warning zone, or just passing by)."""
     cfg = app.core_settings
-    zones = (cfg.get("alert_zones") or {}).get("warning") or ["demo"]
+    zones = ((cfg.get("alert_zones") or {}).get("warning") or ["demo"]) if in_zone else []
     x = 600 + int((t * 80) % 500)
     return {"type": "update", "after": {
         "id": "demo-person", "camera": cfg.get("camera_name"), "label": "person", "score": 0.87,
-        "box": [x, 380, x + 170, 820], "entered_zones": list(zones)[:1]}}
+        # in the watch zone: close and large; passing by: smaller, out on the sidewalk
+        "box": [x, 380, x + 170, 820] if in_zone else [x, 470, x + 105, 760],
+        "entered_zones": list(zones)[:1]}}
 
 
 def main():
@@ -95,7 +97,7 @@ def main():
             print("saved", out / "boot.png")
         app.boot = None
         for name in names:
-            alert = name == "camera_alert"
+            alert = name if name in ("camera_alert", "camera_walk") else None
             if alert:
                 name = "camera"
             app.module_manager.set_active(name)
@@ -116,7 +118,8 @@ def main():
                                             now - t_start + 30.0)
                         radar._handle_flights(demo[:args.planes])
                 if alert:
-                    app.event_bus.publish("services.mqtt.detection", demo_detection(app, time.time()))
+                    app.event_bus.publish("services.mqtt.detection",
+                                          demo_detection(app, time.time(), alert == "camera_alert"))
                 dt = app.clock.tick(30) / 1000.0
                 app.handle_events()
                 app.update(dt)
@@ -126,7 +129,7 @@ def main():
                 busy += time.perf_counter() - t_frame
                 frames += 1
             print(f"{name}: {frames} frames, {1000 * busy / max(frames, 1):.1f} ms/frame of work")
-            path = out / f"{'camera_alert' if alert else name}.png"
+            path = out / f"{alert or name}.png"
             save_frame(app, path)
             print("saved", path)
     finally:

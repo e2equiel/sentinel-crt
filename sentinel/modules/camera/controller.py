@@ -43,8 +43,10 @@ class CameraController:
             resolution = (1920, 1080)
         self._zoom_target_rect = pygame.Rect(0, 0, resolution[0], resolution[1])
         self._current_zoom_rect = self._zoom_target_rect.copy()
+        self._zoom_f = [0.0, 0.0, float(resolution[0]), float(resolution[1])]
         self._zoom_reset_timer = 0.0
         self._is_zoomed = False
+        self._zoom_detection: Optional[Dict] = None
         self._show_zoom_grid = False
         self._zoom_grid_map: list[list[int]] = []
         self._zoom_grid_update_timer = 0.0
@@ -86,6 +88,12 @@ class CameraController:
             return list(self._zoom_grid_map)
 
     @property
+    def zoom_target(self) -> Optional[Dict]:
+        """The detection the view is zoomed on, if any."""
+        with self._lock:
+            return dict(self._zoom_detection) if self._is_zoomed and self._zoom_detection else None
+
+    @property
     def current_zoom_rect(self) -> pygame.Rect:
         with self._lock:
             return self._current_zoom_rect.copy()
@@ -119,6 +127,7 @@ class CameraController:
                 resolution = (1920, 1080)
             self._zoom_target_rect = pygame.Rect(0, 0, resolution[0], resolution[1])
             self._current_zoom_rect = self._zoom_target_rect.copy()
+            self._zoom_f = [0.0, 0.0, float(resolution[0]), float(resolution[1])]
             self._zoom_reset_timer = 0.0
             self._is_zoomed = False
             self._show_zoom_grid = False
@@ -239,6 +248,7 @@ class CameraController:
             target = max(zoomable, key=lambda d: d.get("score", 0))
 
         if target:
+            self._zoom_detection = target
             self._is_zoomed = True
             self._zoom_reset_timer = time.time() + float(self._core_config.get("zoom_reset_time", 5))
             self._update_zoom_target(target)
@@ -257,14 +267,14 @@ class CameraController:
         center_y = box[1] + box_h / 2
         viewport = self._viewport.viewport_rect
         target_ar = viewport.width / viewport.height if viewport.height else 1
-        zoom_h = box_h * float(self._core_config.get("zoom_level", 2.5))
-        zoom_w = zoom_h * target_ar
-        min_zoom_w = box_w * float(self._core_config.get("zoom_level", 2.5))
-        if zoom_w < min_zoom_w:
-            zoom_w = min_zoom_w
-            zoom_h = zoom_w / target_ar
-        zoom_w = min(zoom_w, src_w)
+        level = float(self._core_config.get("zoom_level", 2.5))
+        zoom_h = max(box_h * level, box_w * level / target_ar)
+        # A person close to the camera would ask for more than the whole frame:
+        # still zoom (at least ~1.6x), just with less margin around them.
+        zoom_h = min(zoom_h, max(src_h * 0.62, box_h * 1.08, box_w * 1.08 / target_ar))
         zoom_h = min(zoom_h, src_h)
+        zoom_w = min(zoom_h * target_ar, src_w)
+        zoom_h = zoom_w / target_ar
         zoom_x = max(0, min(center_x - zoom_w / 2, src_w - zoom_w))
         zoom_y = max(0, min(center_y - zoom_h / 2, src_h - zoom_h))
         with self._lock:
@@ -281,11 +291,14 @@ class CameraController:
                 self._zoom_target_rect.update(0, 0, src_w, src_h)
             if self._is_zoomed and time.time() > self._zoom_reset_timer:
                 self._is_zoomed = False
-            self._current_zoom_rect.x += (self._zoom_target_rect.x - self._current_zoom_rect.x) * speed
-            self._current_zoom_rect.y += (self._zoom_target_rect.y - self._current_zoom_rect.y) * speed
-            self._current_zoom_rect.w += (self._zoom_target_rect.w - self._current_zoom_rect.w) * speed
-            self._current_zoom_rect.h += (self._zoom_target_rect.h - self._current_zoom_rect.h) * speed
-            self._show_zoom_grid = self._current_zoom_rect.w < src_w * 0.99
+            # Interpolate in floats: pygame.Rect truncates, which made the zoom
+            # advance in steps and stall short of its target.
+            tgt = self._zoom_target_rect
+            cur = self._zoom_f
+            for i, v in enumerate((tgt.x, tgt.y, tgt.w, tgt.h)):
+                cur[i] += (v - cur[i]) * speed
+            self._current_zoom_rect.update(round(cur[0]), round(cur[1]), round(cur[2]), round(cur[3]))
+            self._show_zoom_grid = cur[2] < src_w * 0.99
         if self._show_zoom_grid and time.time() > self._zoom_grid_update_timer:
             self._refresh_zoom_grid()
 
