@@ -64,7 +64,9 @@ class OrreryModule(ScreenModule):
             return
         self.yaw += dt * 0.05
         now = time.time()
-        self.pos = ephem.heliocentric(now)
+        if now - getattr(self, "_pos_t", 0) > 5:
+            self.pos = ephem.heliocentric(now)
+            self._pos_t = now
         day = int(now // 86400)
         if self._orbits_day != day:
             self._orbits = {n: to_gl(ephem.orbit_path(n, now, 160 if n in ("URANUS", "NEPTUNE") else 120)) for n in ORDER}
@@ -74,6 +76,7 @@ class OrreryModule(ScreenModule):
                 trails[n] = to_gl(np.array(pts))
             self._trails = trails
             self._orbits_day = day
+            self._static = None
 
     def _rects(self):
         cr = self.app.content_rect
@@ -92,10 +95,20 @@ class OrreryModule(ScreenModule):
         c = np.array([v / 255 for v in color])
         amber = np.array([v / 255 for v in kit.AMBER])
         ink = np.array([v / 255 for v in kit.INK])
+        if getattr(self, "_static", None) is None or self._static_color != color:
+            sb = LineBatch()
+            for n in ORDER:
+                sb.polyline(self._orbits[n], c * (0.55 if n == "EARTH" else 0.32))
+                sb.polyline(self._trails[n], ink if n == "EARTH" else c * 0.9)
+            for k in range(12):
+                lo = math.radians(k * 30)
+                p = np.array([math.cos(lo), 0.0, -math.sin(lo)])
+                sb.seg(tuple(p * 5.8), tuple(p * (6.15 if k % 3 == 0 else 6.0)), c * 0.6)
+            self._static = np.concatenate(sb.chunks).astype(np.float32)
+            self._static_color = color
         b = LineBatch()
-        for n in ORDER:
-            b.polyline(self._orbits[n], c * (0.55 if n == "EARTH" else 0.32))
-            b.polyline(self._trails[n], ink if n == "EARTH" else c * 0.9)
+        b.chunks.append(self._static)
+        b.count += len(self._static)
         # Sun: small wireframe sphere
         a = np.linspace(0, 2 * np.pi, 25)
         for la in (-0.6, 0.0, 0.6):
@@ -105,11 +118,6 @@ class OrreryModule(ScreenModule):
             lo = t * 0.2 + k * math.pi / 4
             la = np.linspace(-math.pi / 2, math.pi / 2, 13)
             b.polyline(np.stack([np.cos(la) * math.cos(lo), np.sin(la), np.cos(la) * math.sin(lo)], 1) * 0.22, amber * 0.7)
-        # ecliptic ticks every 30 degrees on the outer rim
-        for k in range(12):
-            lo = math.radians(k * 30)
-            p = np.array([math.cos(lo), 0.0, -math.sin(lo)])
-            b.seg(tuple(p * 5.8), tuple(p * (6.15 if k % 3 == 0 else 6.0)), c * 0.6)
         # Voyager heading arrows, dashed
         for name, (lon, lat) in VOYAGERS.items():
             lo, la = math.radians(lon), math.radians(lat)
