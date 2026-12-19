@@ -193,32 +193,51 @@ class DsnModule(ScreenModule):
         amber = np.array([v / 255 for v in kit.AMBER])
         ink = np.array([v / 255 for v in kit.INK])
         b = LineBatch()
-        tips = []
         for code, (_, lat, lon) in STATIONS.items():
             b.surface_circle(lat, lon, 2.2, amber, n=16)
             b.surface_circle(lat, lon, 0.8, amber, n=10)
-        for i, l in enumerate(self.links()):
-            _, lat, lon = STATIONS[l["station"]]
-            e, n, u = _enu(lat, lon)
-            az, el = math.radians(l["az"]), math.radians(max(l["el"], 3.0))
-            d = math.cos(el) * (math.sin(az) * e + math.cos(az) * n) + math.sin(el) * u
-            rng = effective_range(l)
-            length = 0.22 + 0.17 * max(0.0, math.log10(rng / 1e4))
-            p0 = u * 1.01
-            p1 = p0 + d * length
-            b.seg(tuple(p0), tuple(p1), c * 0.75)
-            b.surface_circle(lat, lon, 0.4, c, n=6)
-            # signal pulses: outward for uplink, inward for downlink
-            for k in range(3):
-                if l["down"]:
-                    s = 1 - ((t * 0.5 + k / 3 + i * 0.13) % 1.0)
-                    q = p0 + d * length * s
-                    b.seg(tuple(q), tuple(q + d * 0.05), ink)
-                if l["up"]:
-                    s = (t * 0.5 + k / 3 + i * 0.29) % 1.0
-                    q = p0 + d * length * s
-                    b.seg(tuple(q), tuple(q + d * 0.035), amber)
-            tips.append((l, p1))
+        links = self.links()
+        if getattr(self, "_geo_src", None) is not links:
+            # static per-link geometry, rebuilt only when the feed changes
+            P0, D, L, UP, DN = [], [], [], [], []
+            tips = []
+            static = []
+            for l in links:
+                _, lat, lon = STATIONS[l["station"]]
+                e, n, u = _enu(lat, lon)
+                az, el = math.radians(l["az"]), math.radians(max(l["el"], 3.0))
+                d = math.cos(el) * (math.sin(az) * e + math.cos(az) * n) + math.sin(el) * u
+                length = 0.22 + 0.17 * max(0.0, math.log10(effective_range(l) / 1e4))
+                p0 = u * 1.01
+                P0.append(p0); D.append(d); L.append(length); UP.append(l["up"]); DN.append(l["down"])
+                static.append((p0, p0 + d * length))
+                tips.append((l, p0 + d * length))
+            self._geo = (np.array(P0).reshape(-1, 3), np.array(D).reshape(-1, 3), np.array(L), np.array(UP, bool), np.array(DN, bool), static)
+            self._geo_src = links
+            self.tips = tips
+        P0, D, L, UP, DN, static = self._geo
+        for q0, q1 in static:
+            b.seg(tuple(q0), tuple(q1), c * 0.75)
+        if len(L):
+            idx = np.arange(len(L))[:, None]
+            k = np.arange(3)[None, :] / 3
+            for mask, sgn, phase, ln, col in ((DN, -1, 0.13, 0.05, ink), (UP, 1, 0.29, 0.035, amber)):
+                if not mask.any():
+                    continue
+                s_ = (t * 0.5 + k + idx * phase) % 1.0
+                if sgn < 0:
+                    s_ = 1 - s_
+                s_ = s_[mask]                                  # (m, 3)
+                p0, d, length = P0[mask], D[mask], L[mask]
+                q = p0[:, None, :] + d[:, None, :] * (length[:, None] * s_)[..., None]
+                q2 = q + d[:, None, :] * ln
+                seg = np.empty((q.shape[0] * 3 * 2, 7), np.float32)
+                seg[0::2, :3] = q.reshape(-1, 3)
+                seg[1::2, :3] = q2.reshape(-1, 3)
+                seg[:, 3:6] = col
+                seg[:, 6] = 1.0
+                b.chunks.append(seg)
+                b.count += len(seg)
         self.model = facing_rotation(18.0, self.view_lon)
         dist = camera_distance(min(rect.height, rect.width) * 0.31, out[1], 36)
         eye = np.array([0.0, 0.0, dist], np.float32)
@@ -229,7 +248,6 @@ class DsnModule(ScreenModule):
         self.mvp = shift @ proj @ look_at(eye, (0, 0, 0))
         gl.begin_scene(hi=True, line_width=2.0, clip=rect)
         self.globe.render(self.mvp, self.model, eye, b, tint=color)
-        self.tips = tips
         return True
 
     # ------------------------------------------------------------ HUD
