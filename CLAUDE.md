@@ -126,6 +126,7 @@ Modules are independent screens that can be displayed. Each module:
 - **space_weather**: NOAA SWPC Kp, flares and solar wind around a Sun-to-Earth scene
 - **meteo**: local weather from Open-Meteo
 - **sky**: planisphere of tonight's sky (stars, constellations, Moon, planets), computed locally
+- **launch**: upcoming orbital launches on a globe with countdown (The Space Devs)
 
 ### OpenGL renderer and UI kit
 

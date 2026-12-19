@@ -91,13 +91,18 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "launch": {
+        "module": "sentinel.modules.launch:LaunchModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 
 DEFAULT_PRIORITIES = {
     "timeout_seconds": 15,
     "idle": {
-        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky"],
+        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky", "launch"],
         "dwell_seconds": 20,
     },
     "rules": [
@@ -115,6 +120,11 @@ DEFAULT_PRIORITIES = {
             "when": {"module": "orbital", "state": "overhead"},
             "weight": 60,
             "screen": "orbital",
+        },
+        {
+            "when": {"module": "launch", "state": "imminent"},
+            "weight": 50,
+            "screen": "launch",
         },
         {
             "when": {"module": "meteo", "state": "severe"},

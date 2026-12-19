@@ -11,6 +11,7 @@ idle:
     - space_weather
     - meteo
     - sky
+    - launch
   dwell_seconds: 20
 rules:
   - when:
@@ -40,3 +41,8 @@ rules:
       state: severe
     weight: 70
     screen: meteo
+  - when:
+      module: launch
+      state: imminent
+    weight: 50
+    screen: launch
