@@ -65,6 +65,9 @@ class Aircraft:
         self.alt_ft += self.vs_fpm / 60.0 * dt
 
 
+ROSE_RADIUS_M = 3000.0
+
+
 class AirspaceScene:
     def __init__(self, ctx: moderngl.Context, dem: DEM, theme: dict, exaggeration: float | None = None):
         self.ctx = ctx
@@ -116,7 +119,7 @@ class AirspaceScene:
 
         # Range rings at home elevation.
         rings = []
-        dim = _rgb(self.green, 0.35)
+        dim = _rgb(self.green, 0.5)
         hy = self.y_of(self.home_elev) + 2
         for r_km in (5, 10, 15, 20):
             r = r_km * 1000.0
@@ -127,6 +130,34 @@ class AirspaceScene:
                 a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
                 rings.append([math.sin(a0) * r, hy, -math.cos(a0) * r, *dim, 1.0])
                 rings.append([math.sin(a1) * r, hy, -math.cos(a1) * r, *dim, 1.0])
+        # Compass rose around home: ring, a tick every 10 deg, longer ones on the
+        # eight winds, cardinals across the ring and a pointer outside for north.
+        R = ROSE_RADIUS_M
+        ring_c, tick_c, card_c = _rgb(self.green, 0.85), _rgb(self.green, 0.6), _rgb((230, 255, 235))
+
+        def line(a, b, c):
+            rings.append([*a, *c, 1.0])
+            rings.append([*b, *c, 1.0])
+
+        def at(deg, r):
+            a = math.radians(deg)
+            return (math.sin(a) * r, hy, -math.cos(a) * r)
+
+        for i in range(72):
+            line(at(i * 5, R), at((i + 1) * 5, R), ring_c)
+        for deg in range(0, 360, 10):
+            if deg % 90 == 0:
+                line(at(deg, R * 1.0), at(deg, R * 0.62), card_c)
+            else:
+                line(at(deg, R), at(deg, R * 0.92), tick_c)
+        for d in (45, 135, 225, 315):  # the intercardinals fall between the 10 deg ticks
+            line(at(d, R), at(d, R * 0.8), ring_c)
+        for sgn in (-1, 1):  # north arrowhead outside the ring
+            line(at(0, R * 1.22), at(sgn * 5, R * 1.04), card_c)
+        line(at(-5, R * 1.04), at(5, R * 1.04), card_c)
+        for i in range(48):  # faint inner ring
+            line(at(i * 7.5, R * 0.62), at((i + 1) * 7.5, R * 0.62), tick_c)
+
         # Home marker: mast + cross.
         home_c = _rgb((230, 255, 235))
         top = hy + 220 * self.exag / 10 + 150

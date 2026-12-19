@@ -6,7 +6,8 @@ converter):
 
 * Lines are at least 2 px tall when horizontal-ish and thin detail is avoided:
   interlaced video makes 1 px horizontal lines flicker.
-* Text uses VT323 at a few fixed sizes; labels are dim, values are bright.
+* Text uses VT323 at a few fixed sizes, antialiased (hard 1 px strokes vanish
+  on composite); labels are dim, values are bright. Dim shades keep luminance.
 * Panels are open frames (corner brackets), never filled boxes.
 * Everything animates in when a screen appears (see :func:`ease` / :func:`typed`).
 * Content stays inside the safe area, which leaves room for CRT overscan.
@@ -41,12 +42,18 @@ def scale(color: Color, k: float) -> Color:
     return (int(color[0] * k), int(color[1] * k), int(color[2] * k))
 
 
+def _lift(color: Color, k: float, floor: int) -> Color:
+    """Darker shade that keeps luminance: composite video carries detail only in luma,
+    so a plain scaled-down green turns to mush on the CRT."""
+    return tuple(min(255, int(c * k + floor)) for c in color)  # type: ignore[return-value]
+
+
 def dim(color: Color) -> Color:
-    return scale(color, 0.45)
+    return _lift(color, 0.62, 38)
 
 
 def faint(color: Color) -> Color:
-    return scale(color, 0.22)
+    return _lift(color, 0.36, 22)
 
 
 # ---------------------------------------------------------------- animation
@@ -83,7 +90,7 @@ def _render(s: str, size, color) -> pygame.Surface:
     if img is None:
         if len(_TEXT_CACHE) > 2000:
             _TEXT_CACHE.clear()
-        img = _TEXT_CACHE[key] = font(size).render(s, False, color)
+        img = _TEXT_CACHE[key] = font(size).render(s, True, color)  # antialiased: thicker strokes survive composite
     return img
 
 

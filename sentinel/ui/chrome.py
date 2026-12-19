@@ -107,8 +107,6 @@ class Chrome:
         # ---- footer
         fy = s.bottom - self.FOOTER_H + 4
         kit.rule(surface, s.left, s.right, fy - 6, kit.faint(color), 1.0, 2)
-        msg = getattr(app, "status_line", "") or "ALL SYSTEMS NOMINAL"
-        kit.text(surface, "> " + kit.typed(msg.upper(), t, 0.3, 50), (s.left, fy), kit.dim(color), "s")
 
         mm = app.module_manager
         cycle = list(getattr(mm, "_idle_cycle", []) or []) if mm else []
@@ -127,4 +125,12 @@ class Chrome:
                 else:
                     pygame.draw.rect(surface, kit.dim(color), d, 1)
                 rx = d.left - 6
-        kit.text(surface, time.strftime("%d %b %Y", now).upper(), (rx - 10, fy), kit.faint(color), "s", "topright")
+        date = time.strftime("%d %b %Y", now).upper()
+        msg = "> " + (getattr(app, "status_line", "") or "ALL SYSTEMS NOMINAL").upper()
+        room = rx - 10 - s.left
+        if kit.text_width(msg, "s") + kit.text_width(date, "s") + 16 <= room:
+            kit.text(surface, date, (rx - 10, fy), kit.faint(color), "s", "topright")
+        else:
+            while len(msg) > 4 and kit.text_width(msg, "s") > room:  # no room for the date: header has the clock
+                msg = msg[:-1]
+        kit.text(surface, kit.typed(msg, t, 0.3, 50), (s.left, fy), kit.dim(color), "s")

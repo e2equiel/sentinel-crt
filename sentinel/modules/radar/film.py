@@ -50,13 +50,17 @@ def draw(surface, app, controller, view3d, view: pygame.Rect, panel: pygame.Rect
     clip = surface.get_clip()
     surface.set_clip(view)
     if scene is not None:
-        # compass letters and range labels on the rings
+        # compass rose letters around home, then range labels on the rings
+        from sentinel.gl.airspace import ROSE_RADIUS_M
+
         hy = scene.y_of(scene.home_elev)
-        rmax = 20000
-        for name, (e, n) in {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}.items():
-            p = view3d.project((e * rmax * 1.08, hy, -n * rmax * 1.08), size)
+        for i, name in enumerate(("N", "NE", "E", "SE", "S", "SW", "W", "NW")):
+            a = math.radians(i * 45)
+            r = ROSE_RADIUS_M * (1.42 if i == 0 else 1.25)
+            p = view3d.project((math.sin(a) * r, hy, -math.cos(a) * r), size)
             if p:
-                kit.text(surface, name, p, kit.INK if name == "N" else color, "m", "center")
+                card = i % 2 == 0
+                kit.text(surface, name, p, kit.INK if card else color, "m" if card else "s", "center")
         for km in (5, 10, 15):
             p = view3d.project((km * 1000 * 0.7071, hy, km * 1000 * 0.7071), size)
             if p:
