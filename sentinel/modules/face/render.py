@@ -13,7 +13,7 @@ from typing import Dict, Optional
 
 import moderngl
 import numpy as np
-from PIL import Image
+import pygame
 
 from sentinel.gl.gfx import gl_mat, look_at, perspective
 
@@ -95,8 +95,11 @@ class FaceRenderer:
         ctx = gl.ctx
         self.ctx = ctx
         self.prog = gl.program(VS, FS)
-        img = Image.open(ATLAS / "face_atlas.png").convert("LA")
-        self.tex = ctx.texture(img.size, 2, np.asarray(img, np.uint8).tobytes(), alignment=1)
+        img = pygame.image.load(str(ATLAS / "face_atlas.png"))
+        w, h = img.get_size()
+        rgba = np.frombuffer(pygame.image.tobytes(img, "RGBA"), np.uint8).reshape(h, w, 4)
+        la = np.ascontiguousarray(rgba[:, :, (0, 3)])
+        self.tex = ctx.texture((w, h), 2, la.tobytes(), alignment=1)
         self.tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
         nx, ny = 9, 5
         xs, ys = np.linspace(-0.5, 0.5, nx), np.linspace(-0.5, 0.5, ny)
