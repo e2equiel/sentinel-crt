@@ -13,7 +13,7 @@ import pygame
 from sentinel.ui import kit
 
 DURATION = 7.5
-LINE_GAP = 0.32
+LINE_GAP = 0.28
 
 LOGO = [
     " ####  ##### #   # ##### # #   # ##### #    ",
@@ -65,8 +65,11 @@ class BootSequence:
             ("GPU", renderer[:26], None),
             ("MODULES", f"{len(mods)} LOADED", None),
         ]
-        for m in mods:
-            lines.append((f"  > {m.upper()}", "READY", None))
+        # two modules per line so the log, and the logo after it, fit the screen and the time
+        names = [m.upper().replace("_", " ")[:13] for m in mods]
+        for i in range(0, len(names), 2):
+            pair = names[i:i + 2]
+            lines.append(("  " + "".join(f"> {n:<14}" for n in pair).rstrip(), "READY", None))
         ok = lambda s: "CONNECTED" in s or "ONLINE" in s or "STREAM" in s
         lines += [
             ("MQTT LINK", self.mqtt[:16], ok(self.mqtt)),
@@ -115,7 +118,7 @@ class BootSequence:
         if lt > 0:
             px = 8
             ox = safe.right - len(LOGO[0]) * px
-            oy = safe.bottom - len(LOGO) * px - 34
+            oy = safe.bottom - len(LOGO) * px - 44
             cols = int(min(1.0, lt / 0.8) * len(LOGO[0]))
             for r, row in enumerate(LOGO):
                 for c, ch in enumerate(row[:cols]):

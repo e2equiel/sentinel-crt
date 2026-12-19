@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import os
 import time
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def main():
     try:
         if "boot" in names:
             names.remove("boot")
-            end = time.time() + 5.2
+            end = time.time() + float(os.environ.get("BOOT_AT", "5.2"))
             while time.time() < end and app.running:
                 app.clock.tick(30)
                 app.handle_events()
