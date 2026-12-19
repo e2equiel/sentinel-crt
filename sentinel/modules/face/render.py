@@ -50,7 +50,7 @@ out vec2 uv;
 out float shade;
 void main() {
     vec3 n = normalize(mat3(model) * in_n);
-    shade = 0.62 + 0.48 * max(dot(n, normalize(vec3(-0.35, 0.45, 1.0))), 0.0);
+    shade = 0.5 + 0.5 * max(dot(n, normalize(vec3(-0.35, 0.45, 1.0))), 0.0);
     uv = in_uv;
     gl_Position = mvp * vec4(in_pos, 1.0);
 }
@@ -149,8 +149,10 @@ void main() {
         if (f < 0 || hash(floor(p.y * 160.0) + float(cell) * 3.1) > on) discard;
         lum = texture(faces, cell_uv(f, p)).r * cell_gain[cell];
         float stitch = c.g * step(0.45, fract((p.x + p.y) * 70.0));
-        lum = mix(lum, 1.15, stitch * 0.55);
+        lum = mix(lum, 1.0, stitch * 0.5);
     }
+    // the CRT blooms bright greens: keep the mid-tones down so the features read
+    lum = pow(smoothstep(0.04, 1.0, clamp(lum, 0.0, 1.0)), 1.35) * 0.78;
     frag = vec4(tint * lum * shade, a);
 }
 """
