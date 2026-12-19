@@ -2,7 +2,12 @@
 
 ## Overview
 
-`EONETGlobeModule` renders a rotating ASCII globe overlaid with coordinates for active natural events reported by NASA's EONET program. The companion `EONETTracker` fetches the 20 most recent events and refreshes them every hour by default.
+`EONETGlobeModule` (screen `04 EARTH WATCH`) shows active natural events on a wireframe 3D globe when the OpenGL renderer is available. The globe eases to each event in turn (7 s each), with a callout card linked to its marker and the full event feed on the left. Without OpenGL it falls back to the original rotating ASCII globe.
+
+`EONETTracker` merges two feeds, newest first, refreshed hourly:
+
+- NASA EONET: the 20 most recent events (fires, storms, volcanoes, ice...).
+- USGS: the 8 most recent M4.5+ earthquakes of the last day, drawn as rings sized by magnitude, with depth on the card.
 
 ## Configuration
 

@@ -53,7 +53,7 @@ class EONETGlobeModule(ScreenModule):
 
     def on_show(self) -> None:
         if self.app:
-            self.app.header_title_text = "S.E.N.T.I.N.E.L. // EONET"
+            self.app.header_title_text = "S.E.N.T.I.N.E.L. // EARTH WATCH"
 
     def on_unload(self) -> None:
         self._ascii_globe = None

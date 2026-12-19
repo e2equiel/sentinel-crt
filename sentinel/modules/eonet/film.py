@@ -107,9 +107,15 @@ class EonetView:
         batch = LineBatch()
         c = [v / 255 for v in color]
         amber = [v / 255 for v in kit.AMBER]
-        for i, (_, lat, lon) in enumerate(ev):
+        for i, (e, lat, lon) in enumerate(ev):
             sel = i == self.sel
             col = amber if sel else c
+            mag = e.get("magnitude")
+            if mag:  # earthquakes: concentric rings sized by magnitude
+                rr = 0.5 + (mag - 4.0) * 0.9
+                batch.surface_circle(lat, lon, rr, col, n=20)
+                batch.surface_circle(lat, lon, rr * 0.5, col, n=12)
+                continue
             batch.surface_circle(lat, lon, 1.6 if sel else 1.0, col, n=16)
             if sel:
                 phase = (t * 0.8) % 1.0
@@ -181,6 +187,9 @@ class EonetView:
                      (card.left + 10, card.top + 24), kit.INK, "m")
             kit.text(surface, _fmt_latlon(lat, lon), (card.left + 10, card.top + 50), color, "s")
             kit.text(surface, _age(e.get("date", "")), (card.right - 10, card.top + 50), color, "s", "topright")
-            kit.text(surface, str(e.get("date", ""))[:16].replace("T", " ") + " UTC",
+            extra = ""
+            if e.get("depth_km") is not None:
+                extra = f"   DEPTH {e['depth_km']:.0f} KM"
+            kit.text(surface, str(e.get("date", ""))[:16].replace("T", " ") + " UTC" + extra,
                      (card.left + 10, card.top + 70), kit.dim(color), "xs")
-        app.status_line = f"TRACKING {len(ev)} NATURAL EVENTS // SOURCE NASA EONET"
+        app.status_line = f"TRACKING {len(ev)} NATURAL EVENTS // SOURCES NASA EONET + USGS"
