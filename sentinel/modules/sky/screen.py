@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -27,6 +27,17 @@ from . import ephem
 ASSET = Path(__file__).resolve().parents[2] / "assets" / "geo" / "sky.npz"
 REDRAW_S = 20.0
 DWELL = 6.0
+NIGHT_HOUR = 22  # in daylight the chart shows tonight at this local hour
+
+
+def chart_time(now: float, sun_alt_now: float) -> float:
+    """Now when it is dark enough to see stars, otherwise tonight at NIGHT_HOUR."""
+    if sun_alt_now <= -6:
+        return now
+    d = datetime.fromtimestamp(now).replace(hour=NIGHT_HOUR, minute=0, second=0, microsecond=0)
+    if d.timestamp() <= now:
+        d += timedelta(days=1)
+    return d.timestamp()
 
 STAR_NAMES = {
     2491: "SIRIUS", 2326: "CANOPUS", 5340: "ARCTURUS", 5459: "RIGIL KENT", 7001: "VEGA", 1708: "CAPELLA",
@@ -90,6 +101,9 @@ class SkyModule(ScreenModule):
         self.layer_t = 0.0
         self.layer_color = None
         self.bodies = {}
+        self.now_bodies = {}
+        self.chart_t = 0.0
+        self.live = True
         self.moon_f = 0.0
         self.targets: List[Tuple[str, float, float, float]] = []
         self.events = []
@@ -151,8 +165,11 @@ class SkyModule(ScreenModule):
         c = (r + 4, r + 4)
         layer = pygame.Surface((2 * r + 8, 2 * r + 8), pygame.SRCALPHA, target)
         layer.fill((0, 0, 0, 0))
-        m = ephem.horizon_matrix(now, self.lat, self.lon)
-        self.bodies, self.moon_f = ephem.bodies(now, self.lat, self.lon)
+        self.now_bodies, _ = ephem.bodies(now, self.lat, self.lon)
+        ct = chart_time(now, self.now_bodies["SUN"].alt)
+        self.chart_t, self.live = ct, ct == now
+        m = ephem.horizon_matrix(ct, self.lat, self.lon)
+        self.bodies, self.moon_f = ephem.bodies(ct, self.lat, self.lon)
         daylight = self.bodies["SUN"].alt > -6
 
         # grid: altitude rings and azimuth spokes
@@ -194,15 +211,15 @@ class SkyModule(ScreenModule):
             hr = int(self.stars[i, 3])
             if hr in STAR_NAMES and mags[i] < 1.6:
                 targets.append((STAR_NAMES[hr], float(mags[i]), float(xs[i]) + self.layer_pos[0], float(ys[i]) + self.layer_pos[1], float(alts[i])))
+        targets.sort(key=lambda x: x[1])
+        bodies = []  # the Moon and planets always make the list
         for name, b in self.bodies.items():
             if name == "SUN" or b.alt <= 0:
                 continue
             v = ephem.radec_vec(b.ra, b.dec)[None, :].astype(np.float32)
             bx, by, _ = self._project(m, v, c0, r)
-            mag = b.mag
-            targets.append((name, mag, float(bx[0]), float(by[0]), b.alt))
-        targets.sort(key=lambda x: x[1])
-        self.targets = targets[:10]
+            bodies.append((name, b.mag, float(bx[0]), float(by[0]), b.alt))
+        self.targets = sorted(bodies + targets[:max(4, 10 - len(bodies))], key=lambda x: x[1])
         self.layer = layer
         self.layer_t = now
         self.layer_color = color
@@ -246,16 +263,31 @@ class SkyModule(ScreenModule):
             else:
                 surface.blit(self.layer, self.layer_pos)
 
-        # planets and moon (labels), drawn live
-        for name, mag, x, y, alt in self.targets:
+        # planets, moon and bright stars, labelled without overlaps (bodies first)
+        placed: List[pygame.Rect] = []
+
+        def label(text, x, y, col, offsets):
+            w, h = kit.text_width(text, "xs"), 13
+            for dx, dy in offsets:
+                rx = x + dx if dx >= 0 else x + dx - w
+                rect = pygame.Rect(int(rx), int(y + dy), w, h)
+                if rect.collidelist(placed) < 0:
+                    placed.append(rect.inflate(4, 2))
+                    kit.text(surface, text, rect.topleft, col, "xs")
+                    return
+
+        order = sorted(self.targets, key=lambda tg: 0 if tg[0] in ephem.PLANETS or tg[0] == "MOON" else 1)
+        for name, mag, x, y, alt in order:
             if name in ephem.PLANETS:
                 pygame.draw.circle(surface, kit.AMBER, (int(x), int(y)), 3)
-                kit.text(surface, name, (x + 6, y - 6), kit.AMBER, "xs")
-            elif name in STAR_NAMES.values():
-                kit.text(surface, name, (x + 5, y + 2), kit.dim(color), "xs")
+                label(name, x, y, kit.AMBER, ((6, -7), (6, 3), (-6, -7), (-6, 3)))
             elif name == "MOON":
                 draw_moon(surface, (int(x), int(y)), 7, self.moon_f, color)
-                kit.text(surface, "MOON", (x + 10, y - 6), kit.INK, "xs")
+                label("MOON", x, y, kit.INK, ((10, -7), (-10, -7), (10, 3)))
+            elif name in STAR_NAMES.values():
+                label(name, x, y, kit.dim(color), ((5, 2), (5, -13), (-5, 2), (-5, -13)))
+        if not self.live:
+            kit.text(surface, f"TONIGHT {NIGHT_HOUR:02d}:00", (c[0] - r - 2, c[1] - r - 6), kit.AMBER, "xs")
 
         # reticle cycling through targets
         tgt = None
@@ -271,8 +303,8 @@ class SkyModule(ScreenModule):
         # ---- panel
         cr = app.content_rect
         panel = pygame.Rect(cr.right - 206, cr.top, 206, cr.height)
-        body = kit.panel(surface, panel, "SKY TONIGHT", color, t, code="LIVE")
-        sun = self.bodies.get("SUN")
+        body = kit.panel(surface, panel, "SKY TONIGHT", color, t, code="LIVE" if self.live else f"AT {NIGHT_HOUR:02d}:00")
+        sun = self.now_bodies.get("SUN")
         y = body.top
         if sun:
             state = ephem.twilight(sun.alt)
@@ -290,7 +322,7 @@ class SkyModule(ScreenModule):
         y += 4
         kit.rule(surface, body.left, body.right, y, kit.faint(color))
         y += 6
-        kit.text(surface, "PLANETS", (body.left, y), kit.dim(color), "xs")
+        kit.text(surface, "PLANETS" + ("" if self.live else f" AT {NIGHT_HOUR:02d}:00"), (body.left, y), kit.dim(color), "xs")
         y += 14
         for name in ephem.PLANETS:
             b = self.bodies.get(name)
@@ -306,13 +338,15 @@ class SkyModule(ScreenModule):
             card = pygame.Rect(body.left, body.bottom - 50, body.width, 50)
             kit.brackets(surface, card, kit.AMBER, 6, 1)
             kit.text(surface, kit.typed(name, (t - 1.6) % DWELL, 0.0), (card.left + 6, card.top + 4), kit.AMBER, "m")
-            info = PLANET_INFO.get(name, f"STAR // MAG {mag:+.1f}")
+            info = PLANET_INFO.get(name, f"STAR // MAG {round(mag, 1) + 0.0:+.1f}")
             kit.text(surface, info, (card.left + 6, card.top + 24), kit.dim(color), "xs")
             kit.text(surface, f"ALT {alt:.0f}", (card.right - 6, card.top + 6), color, "s", "topright")
 
         n_vis = len([1 for _, mg, *_ in self.targets])
-        app.status_line = f"{ephem.twilight(sun.alt) if sun else ''} // {moon_phase_name(mf)} {abs(mf) * 100:.0f}%" \
-                          f" // {sum(1 for p in ephem.PLANETS if self.bodies.get(p) and self.bodies[p].alt > 0)} PLANETS UP"
+        n_up = sum(1 for p in ephem.PLANETS if self.bodies.get(p) and self.bodies[p].alt > 0)
+        when = "UP" if self.live else f"AT {NIGHT_HOUR:02d}:00"
+        app.status_line = f"{ephem.twilight(sun.alt) if sun else ''} // MOON {abs(mf) * 100:.0f}%" \
+                          f" // {n_up} PLANET{'S' if n_up != 1 else ''} {when}"
 
 
 def _card(az: float) -> str:
