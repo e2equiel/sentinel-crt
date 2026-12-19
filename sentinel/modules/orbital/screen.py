@@ -235,13 +235,22 @@ class OrbitalModule(ScreenModule):
             vis = "NAKED EYE" if p.visible else "NOT VISIBLE"
             kit.text(surface, vis, (body.left, y + 2), kit.AMBER if p.visible else kit.faint(color), "s")
             # how many passes in the window, as a strip of ticks sized by elevation
-            strip = pygame.Rect(body.left, body.bottom - 22, body.width, 18)
+            strip = pygame.Rect(body.left, max(y + 40, body.bottom - 62), body.width, 0)
+            strip.height = body.bottom - 16 - strip.top
             span = 36 * 3600
+            kit.text(surface, "PASSES NEXT 36 H", (body.left, strip.top - 16), kit.dim(color), "xs")
+            kit.text(surface, "MAX ELEV", (body.right, strip.top - 16), kit.faint(color), "xs", "topright")
+            for hh in range(0, 37, 6):  # time scale: a tick every 6 h
+                x = strip.left + int(hh / 36 * (strip.width - 3))
+                pygame.draw.line(surface, kit.faint(color), (x, strip.bottom), (x, strip.bottom + 3), 1)
+                lab = "NOW" if hh == 0 else f"+{hh}H"
+                if hh % 12 == 0:
+                    anchor = "topleft" if hh == 0 else ("topright" if hh == 36 else "midtop")
+                    kit.text(surface, lab, (x, strip.bottom + 3), kit.dim(color), "xs", anchor)
             for q in passes:
-                x = strip.left + int((q.aos - now) / span * strip.width)
+                x = strip.left + int((q.aos - now) / span * (strip.width - 3))
                 if strip.left <= x < strip.right:
                     h = max(3, int(q.max_el / 90 * strip.height))
-                    surface.fill(kit.AMBER if q.visible else kit.dim(color), (x, strip.bottom - h, 3, h))
-            pygame.draw.line(surface, kit.faint(color), strip.bottomleft, strip.bottomright, 1)
-            kit.text(surface, "NEXT 36 H", (body.left, strip.top - 14), kit.faint(color), "xs")
+                    surface.fill(kit.AMBER if q.visible else color, (x, strip.bottom - h, 3, h))
+            pygame.draw.line(surface, kit.dim(color), strip.bottomleft, strip.bottomright, 1)
             app.status_line = f"ISS {compass(st.az)} OF HOME {st.rng_km:,.0f} KM // NEXT PASS {time.strftime('%H:%M', time.localtime(p.aos))}".replace(",", " ")
