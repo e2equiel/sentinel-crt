@@ -226,11 +226,14 @@ class WatchModule(ScreenModule):
         for i, e in enumerate(recent[:rows]):
             if kit.ease(t, 0.8 + i * 0.05, 0.1) <= 0:
                 break
-            ts = datetime.fromtimestamp(e["start_time"]).strftime("%H:%M:%S")
-            zones = ",".join(e.get("zones") or [])[:18]
+            ts = datetime.fromtimestamp(e["start_time"]).strftime("%H:%M")
+            cam = e["camera"].upper().replace("_", " ")[:12]
+            label = e["label"].upper().replace("_", " ")[:10]
+            zs = [z.upper().replace("_", " ") for z in (e.get("zones") or [])]
+            zone = zs[0] + (f" +{len(zs) - 1}" if len(zs) > 1 else "") if zs else ""
             score = e.get("score") or 0
             live = e.get("end_time") is None
-            line = f"{ts}  {e['camera'].upper()[:11]:<11}  {e['label'].upper()[:8]:<8} {score * 100:3.0f}%  {zones.upper()}"
+            line = f"{ts}  {cam:<12}  {label:<10} {score * 100:3.0f}%  {zone[:14]}"
             kit.text(surface, line, (cr.left, log_top + i * 14), kit.INK if live or i == 0 else kit.dim(color) if i > 2 else color, "xs")
             if live and kit.blink(t, 2):
                 kit.text(surface, "ACTIVE", (mx.right, log_top + i * 14), kit.AMBER, "xs", "topright")
