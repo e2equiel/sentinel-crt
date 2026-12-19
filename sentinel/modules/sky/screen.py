@@ -181,7 +181,7 @@ class SkyModule(ScreenModule):
         # constellation figures
         x0, y0, a0 = self._project(m, self.lvec[0], c, r)
         x1, y1, a1 = self._project(m, self.lvec[1], c, r)
-        line_col = kit.scale(color, 0.42 if not daylight else 0.2)
+        line_col = kit.scale(color, 0.28 if not daylight else 0.2)
         for i in np.nonzero((a0 > 0) & (a1 > 0))[0]:
             pygame.draw.line(layer, line_col, (float(x0[i]), float(y0[i])), (float(x1[i]), float(y1[i])), 1)
         # stars, faint first so bright ones sit on top
@@ -285,7 +285,7 @@ class SkyModule(ScreenModule):
                 draw_moon(surface, (int(x), int(y)), 7, self.moon_f, color)
                 label("MOON", x, y, kit.INK, ((10, -7), (-10, -7), (10, 3)))
             elif name in STAR_NAMES.values():
-                label(name, x, y, kit.dim(color), ((5, 2), (5, -13), (-5, 2), (-5, -13)))
+                label(name, x, y, color, ((5, 2), (5, -13), (-5, 2), (-5, -13)))
         if not self.live:
             kit.text(surface, f"TONIGHT {NIGHT_HOUR:02d}:00", (c[0] - r - 2, c[1] - r - 6), kit.AMBER, "xs")
 
