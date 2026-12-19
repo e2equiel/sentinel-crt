@@ -124,6 +124,8 @@ Modules are independent screens that can be displayed. Each module:
 - **eonet_globe**: Earth Watch: NASA EONET events plus USGS earthquakes on a 3D globe (ASCII globe without OpenGL)
 - **orbital**: ISS tracker with ground track and next pass over home (SGP4, CelesTrak TLE)
 - **space_weather**: NOAA SWPC Kp, flares and solar wind around a Sun-to-Earth scene
+- **meteo**: local weather from Open-Meteo
+- **sky**: planisphere of tonight's sky (stars, constellations, Moon, planets), computed locally
 
 ### OpenGL renderer and UI kit
 

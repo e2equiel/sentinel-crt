@@ -86,13 +86,18 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "sky": {
+        "module": "sentinel.modules.sky:SkyModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 
 DEFAULT_PRIORITIES = {
     "timeout_seconds": 15,
     "idle": {
-        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo"],
+        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky"],
         "dwell_seconds": 20,
     },
     "rules": [
