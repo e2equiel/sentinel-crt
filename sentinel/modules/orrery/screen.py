@@ -67,6 +67,11 @@ class OrreryModule(ScreenModule):
         if now - getattr(self, "_pos_t", 0) > 5:
             self.pos = ephem.heliocentric(now)
             self._pos_t = now
+            # distances for the panel, worked out here instead of every frame
+            earth = np.array(self.pos["EARTH"])
+            self._dist = {n: (float(np.linalg.norm(np.array(self.pos[n]))), float(np.linalg.norm(np.array(self.pos[n]) - earth)))
+                          for n in ORDER}
+            self._gl_pos = {n: to_gl(self.pos[n]) for n in ORDER}
         day = int(now // 86400)
         if self._orbits_day != day:
             self._orbits = {n: to_gl(ephem.orbit_path(n, now, 160 if n in ("URANUS", "NEPTUNE") else 120)) for n in ORDER}
@@ -157,7 +162,7 @@ class OrreryModule(ScreenModule):
         if sun:
             placed.append(pygame.Rect(sun[0] - 14, sun[1] - 10, 28, 36))
         for i, n in enumerate(ORDER):
-            sp = self._screen(to_gl(self.pos[n]))
+            sp = self._screen(self._gl_pos[n])
             if not sp or not scene.collidepoint(sp) or kit.ease(t, 0.3 + i * 0.07, 0.2) <= 0:
                 continue
             col = kit.INK if n == "EARTH" else kit.AMBER if n in ("JUPITER", "SATURN") else color
@@ -190,13 +195,11 @@ class OrreryModule(ScreenModule):
         for i, n in enumerate(ORDER):
             if kit.ease(t, 0.2 + i * 0.06, 0.15) <= 0:
                 break
-            p = np.array(self.pos[n])
-            r_sun = float(np.linalg.norm(p))
+            r_sun, r_e = self._dist[n]
             col = kit.INK if n == "EARTH" else color
             kit.text(surface, n[:7], (body.left, y), col, "s")
             kit.text(surface, f"{r_sun:.2f}", (body.left + 92, y + 2), color, "xs", "topright")
             if n != "EARTH":
-                r_e = float(np.linalg.norm(p - earth))
                 lt = r_e * AU_LIGHT_MIN
                 light = f"{lt:.0f}M" if lt < 60 else f"{lt / 60:.1f}H"
                 kit.text(surface, f"{r_e:.2f}", (body.right - 46, y + 2), kit.INK, "xs", "topright")
@@ -206,14 +209,13 @@ class OrreryModule(ScreenModule):
         kit.rule(surface, body.left, body.right, y, kit.faint(color))
         y += 8
         # closest planet to Earth today
-        others = [(float(np.linalg.norm(np.array(self.pos[n]) - earth)), n) for n in ORDER if n != "EARTH"]
+        others = [(self._dist[n][1], n) for n in ORDER if n != "EARTH"]
         d, n = min(others)
         y = kit.kv(surface, body.left, y, body.width, "CLOSEST", n, color, kit.AMBER, "s")
         y = kit.kv(surface, body.left, y, body.width, "AT", f"{d:.2f} AU", color, size="s")
-        mars = float(np.linalg.norm(np.array(self.pos["MARS"]) - earth))
+        mars = self._dist["MARS"][1]
         y = kit.kv(surface, body.left, y, body.width, "MARS SIGNAL", f"{mars * AU_LIGHT_MIN:.1f} MIN", color, size="s")
-        r_e = float(np.linalg.norm(earth))
-        y = kit.kv(surface, body.left, y, body.width, "SUNLIGHT AGE", f"{r_e * AU_LIGHT_MIN:.1f} MIN", color, size="s")
+        y = kit.kv(surface, body.left, y, body.width, "SUNLIGHT AGE", f"{self._dist['EARTH'][0] * AU_LIGHT_MIN:.1f} MIN", color, size="s")
         df, nf = max(others)
         y = kit.kv(surface, body.left, y, body.width, "FARTHEST", f"{nf} {df:.0f} AU", color, size="s")
         kit.text(surface, "UNITS AU // LIGHT ONE-WAY", (body.left, body.bottom - 12), kit.faint(color), "xs")
