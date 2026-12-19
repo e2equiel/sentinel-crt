@@ -15,6 +15,7 @@ idle:
     - watch
     - pulse
     - dsn
+    - orrery
   dwell_seconds: 20
 rules:
   - when:

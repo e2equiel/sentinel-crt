@@ -130,6 +130,7 @@ Modules are independent screens that can be displayed. Each module:
 - **watch**: 24 h Frigate activity matrix, object tally and event log (snapshots only from allowed cameras)
 - **pulse**: Argentine dollar quotes, country risk, CPI and crypto
 - **dsn**: NASA Deep Space Network live links drawn as beams from the three complexes
+- **orrery**: 3D solar system with today's planet positions, computed locally
 - **home**: Home Assistant blueprint of the house (rooms, climate, lights, motion); needs a token in settings/modules/home.yaml
 
 ### OpenGL renderer and UI kit

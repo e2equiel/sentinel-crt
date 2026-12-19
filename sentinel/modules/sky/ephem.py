@@ -26,6 +26,41 @@ PLANETS = {
 }
 
 
+# Outer planets for the orrery (not naked-eye, so not in PLANETS)
+OUTER = {
+    "URANUS": (74.0005, 1.3978e-5, 0.7733, 1.9e-8, 96.6612, 3.0565e-5, 19.18171, 0.047318, 7.45e-9, 142.5905, 0.011725806, 5.7),
+    "NEPTUNE": (131.7806, 3.0173e-5, 1.7700, -2.55e-7, 272.8461, -6.027e-6, 30.05826, 0.008606, 2.15e-9, 260.2471, 0.005995147, 7.8),
+}
+
+
+def heliocentric(t: float) -> Dict[str, Tuple[float, float, float]]:
+    """Heliocentric ecliptic coordinates (AU) of the planets and Earth at time ``t``."""
+    d = day_number(t)
+    out = {}
+    for name, el in {**PLANETS, **OUTER}.items():
+        N0, N1, i0, i1, w0, w1, a, e0, e1, M0, M1, _ = el
+        out[name] = _orbit(N0 + N1 * d, i0 + i1 * d, w0 + w1 * d, a, e0 + e1 * d, M0 + M1 * d)
+    sx, sy, sz = _sun_ecl(d)
+    out["EARTH"] = (-sx, -sy, -sz)
+    return out
+
+
+def orbit_path(name: str, t: float, n: int = 120) -> np.ndarray:
+    """One full orbit of a planet as heliocentric ecliptic points (AU)."""
+    if name == "EARTH":
+        d = day_number(t)
+        pts = []
+        for k in range(n + 1):
+            sx, sy, sz = _sun_ecl(d + k * 365.256 / n)
+            pts.append((-sx, -sy, -sz))
+        return np.array(pts)
+    el = {**PLANETS, **OUTER}[name]
+    N0, N1, i0, i1, w0, w1, a, e0, e1, M0, M1, _ = el
+    d = day_number(t)
+    return np.array([_orbit(N0 + N1 * d, i0 + i1 * d, w0 + w1 * d, a, e0 + e1 * d, M0 + M1 * d + 360.0 * k / n)
+                     for k in range(n + 1)])
+
+
 def day_number(t: float) -> float:
     """Days since 2000 Jan 0.0 UT."""
     return t / 86400.0 + 2440587.5 - 2451543.5
