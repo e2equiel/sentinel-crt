@@ -200,7 +200,7 @@ class MeteoModule(ScreenModule):
             y = kit.kv(surface, col.left, y, col.width, k, v, color, size="s")
 
         # --- wind compass (top-right)
-        cx, cy, rad = top.right - 62, top.top + 58, 50
+        cx, cy, rad = top.right - 62, top.top + 63, 47
         pygame.draw.circle(surface, kit.dim(color), (cx, cy), rad, 2)
         for k in range(36):
             a = math.radians(k * 10)
@@ -226,7 +226,7 @@ class MeteoModule(ScreenModule):
         kit.text(surface, f"{spd:.0f}", (cx, cy - 2), kit.INK, "l", "center")
         kit.text(surface, "KM/H", (cx, cy + 14), kit.dim(color), "xs", "center")
         kit.text(surface, f"{compass(float(cur.get('wind_direction_10m') or 0))}  GUST {gust:.0f}",
-                 (cx, cy + rad + 12), color, "xs", "midtop")
+                 (cx, cy + rad + 19), color, "xs", "midtop")
 
         # --- 48 h chart
         chart = pygame.Rect(cr.left + 30, top.bottom + 14, cr.width - 30, 112)
@@ -281,7 +281,7 @@ class MeteoModule(ScreenModule):
             kit.text(surface, f"{daily['temperature_2m_min'][k]:.0f}", (x + w - 14, strip_top + 38), kit.dim(color), "m", "topright")
             rain = (daily.get("precipitation_sum") or [0] * 6)[k] or 0
             if rain >= 1:
-                kit.text(surface, f"{rain:.0f}MM", (x + 6, strip_top + 52), kit.dim(color), "xs")
+                kit.text(surface, f"{rain:.0f}MM", (x + 46, strip_top + 36), kit.dim(color), "xs", "midleft")
 
         nxt = max(probs[:6]) if probs else 0
-        app.status_line = f"{describe(code)} {temp:.0f}C // RAIN {nxt:.0f}% NEXT 6H // SOURCE OPEN-METEO"
+        app.status_line = f"{describe(code)} {temp:.0f}C // RAIN {nxt:.0f}% NEXT 6H"
