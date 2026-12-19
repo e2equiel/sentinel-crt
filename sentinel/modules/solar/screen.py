@@ -100,18 +100,19 @@ class SpaceWeatherModule(ScreenModule):
         ink = np.array([v / 255 for v in kit.INK])
         b = LineBatch()
 
-        # Sun: latitude rings plus meridians that rotate (27-day rotation, sped up)
+        # Sun: latitude rings (static) plus meridians that rotate, all as one array each
         spin = t * 0.12
-        for lat in range(-60, 61, 30):
-            la = math.radians(lat)
-            a = np.linspace(0, 2 * math.pi, 49)
-            ring = np.stack([np.cos(a) * math.cos(la), np.full_like(a, math.sin(la)), np.sin(a) * math.cos(la)], 1)
-            b.polyline(ring, amber * 0.8)
-        for k in range(12):
-            lo = spin + k * math.pi / 6
-            la = np.linspace(-math.pi / 2, math.pi / 2, 25)
-            mer = np.stack([np.cos(la) * math.cos(lo), np.sin(la), np.cos(la) * math.sin(lo)], 1)
-            b.polyline(mer, amber * 0.55)
+        if not hasattr(self, "_rings"):
+            a = np.linspace(0, 2 * np.pi, 49)
+            la = np.radians(np.arange(-60, 61, 30))[:, None]
+            ring = np.stack([np.cos(a) * np.cos(la), np.broadcast_to(np.sin(la), (len(la), 49)), np.sin(a) * np.cos(la)], -1)
+            self._rings = np.stack([ring[:, :-1], ring[:, 1:]], 2).reshape(-1, 3)
+            self._mer_la = np.linspace(-np.pi / 2, np.pi / 2, 25)
+        b._add(self._rings, amber * 0.8)
+        lo = (spin + np.arange(12) * np.pi / 6)[:, None]
+        la = self._mer_la
+        mer = np.stack([np.cos(la) * np.cos(lo), np.broadcast_to(np.sin(la), (12, 25)), np.cos(la) * np.sin(lo)], -1)
+        b._add(np.stack([mer[:, :-1], mer[:, 1:]], 2).reshape(-1, 3), amber * 0.55)
         # coronal loops anchored on the surface, rotating with it
         for lat, lon, h in self.loops:
             lo = math.radians(lon) + spin
@@ -123,7 +124,7 @@ class SpaceWeatherModule(ScreenModule):
             pts = base * (1 + math.radians(h) * 3 * np.sin(s)) + side * np.cos(s) * 0.18
             b.polyline(pts, ink * (0.6 + 0.4 * math.sin(t * 2 + lon)))
 
-        # solar wind: dashes flowing sun -> earth, bent around the bow shock
+        # solar wind: dashes flowing sun -> earth, bent around the bow shock (vectorized)
         wind = self._data["wind"]
         speed = float(wind.get("proton_speed") or 400.0)
         density = float(wind.get("proton_density") or 5.0)
@@ -131,20 +132,28 @@ class SpaceWeatherModule(ScreenModule):
         standoff = EARTH_R * 2.6 * (max(density, 0.5) * speed ** 2 / (5 * 400 ** 2)) ** (-1 / 6)
         standoff = min(max(standoff, EARTH_R * 1.6), EARTH_R * 3.2)
         flow = speed / 400.0 * 0.22
-        for y0, z0, ph in self.streams:
-            for j in range(3):
-                u = (ph + j / 3 + t * flow) % 1.0
-                x = 1.15 + u * (EARTH_X + 1.5 - 1.15)
-                y, z = y0 * (0.5 + 0.5 * u), z0 * (0.5 + 0.5 * u)
-                # deflect around the shock: push outward near Earth
-                dx = x - (EARTH_X - standoff)
-                r = math.hypot(y, z)
-                if dx > 0 and r < standoff * 1.8 + dx * 0.9:
-                    push = (standoff * 1.8 + dx * 0.9) / max(r, 1e-3)
-                    y, z = y * push, z * push
-                p0 = np.array([x, y, z])
-                p1 = p0 + np.array([0.28, 0, 0])
-                b.seg(tuple(p0), tuple(p1), c * (0.35 + 0.5 * (1 - u)))
+        if not hasattr(self, "_st"):
+            st = np.array(self.streams)
+            self._st = np.repeat(st, 3, 0)
+            self._st[:, 2] += np.tile(np.arange(3) / 3, len(st))
+        y0, z0, ph = self._st[:, 0], self._st[:, 1], self._st[:, 2]
+        u = (ph + t * flow) % 1.0
+        x = 1.15 + u * (EARTH_X + 1.5 - 1.15)
+        y, z = y0 * (0.5 + 0.5 * u), z0 * (0.5 + 0.5 * u)
+        dx = x - (EARTH_X - standoff)
+        r = np.maximum(np.hypot(y, z), 1e-3)
+        lim = standoff * 1.8 + dx * 0.9
+        push = np.where((dx > 0) & (r < lim), lim / r, 1.0)
+        p0 = np.stack([x, y * push, z * push], 1)
+        p1 = p0 + np.array([0.28, 0.0, 0.0])
+        n = len(p0)
+        seg = np.empty((n * 2, 7), np.float32)
+        seg[0::2, :3], seg[1::2, :3] = p0, p1
+        k = (0.35 + 0.5 * (1 - u))[:, None] * c
+        seg[0::2, 3:6] = seg[1::2, 3:6] = k
+        seg[:, 6] = 1.0
+        b.chunks.append(seg)
+        b.count += len(seg)
         # bow shock: a paraboloid outline in two planes, sunward of Earth
         s = np.linspace(-1.0, 1.0, 21)
         for plane in (0, 1):
