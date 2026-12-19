@@ -187,5 +187,5 @@ class Compositor:
 
     def save_screen(self, path):
         x, y, w, h = self.screen_viewport
-        data = self.ctx.screen.read(viewport=(x, y, w, h), components=3)
-        pygame.image.save(pygame.image.frombytes(data, (w, h), "RGB", True), str(path))
+        data = self.ctx.screen.read(viewport=(x, y, w, h), components=4)
+        pygame.image.save(pygame.image.frombytes(data, (w, h), "RGBA", True), str(path))

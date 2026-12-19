@@ -162,6 +162,6 @@ class PostChain:
     def save_screen(self, path):
         """Save what was just composited to the screen (before flip) as PNG."""
         x, y, w, h = self.screen_viewport
-        data = self.ctx.screen.read(viewport=(x, y, w, h), components=3)
-        img = pygame.image.frombytes(data, (w, h), "RGB", True)
+        data = self.ctx.screen.read(viewport=(x, y, w, h), components=4)
+        img = pygame.image.frombytes(data, (w, h), "RGBA", True)
         pygame.image.save(img, str(path))

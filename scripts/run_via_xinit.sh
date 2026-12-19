@@ -11,5 +11,14 @@ APP_ENTRY="${APP_DIR}/sentinel_crt.py"
 export SDL_VIDEODRIVER="x11"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
+# With the KMS driver X picks the converter's "preferred" mode (1024x768).
+# Force the CRT mode on every connected HDMI output and full-range RGB.
+if command -v xrandr >/dev/null 2>&1; then
+    for out in $(xrandr | awk '/ connected/{print $1}'); do
+        xrandr --output "${out}" --mode 640x480 --pos 0x0 --set "Broadcast RGB" "Full" || true
+    done
+    xset s off -dpms s noblank 2>/dev/null || true
+fi
+
 cd "${APP_DIR}"
 exec "${PYTHON_BIN}" "${APP_ENTRY}" --fullscreen
