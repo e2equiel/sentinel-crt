@@ -106,6 +106,11 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "home": {
+        "module": "sentinel.modules.home:HomeModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 

@@ -65,3 +65,6 @@ config.py
 # GL prototype
 .venv-gl/
 .cache-gl/
+
+# Home Assistant room map and token (local only)
+settings/modules/home.yaml
