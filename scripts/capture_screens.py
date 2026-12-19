@@ -70,7 +70,9 @@ def main():
         for name in names:
             app.module_manager.set_active(name)
             end = time.time() + args.seconds
+            frames, busy = 0, 0.0
             while time.time() < end and app.running:
+                t_frame = time.perf_counter()
                 if name == "radar":
                     app.event_bus.publish("services.mqtt.flights",
                                           demo_flights(radar_cfg.get("map_latitude", 0), radar_cfg.get("map_longitude", 0)))
@@ -79,6 +81,9 @@ def main():
                 app.update(dt)
                 app.module_manager.set_active(name)  # keep priorities from switching away
                 app.draw()
+                busy += time.perf_counter() - t_frame
+                frames += 1
+            print(f"{name}: {frames} frames, {1000 * busy / max(frames, 1):.1f} ms/frame of work")
             path = out / f"{name}.png"
             save_frame(app, path)
             print("saved", path)

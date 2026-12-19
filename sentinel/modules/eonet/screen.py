@@ -93,8 +93,8 @@ class EONETGlobeModule(ScreenModule):
         self._draw_eonet_hud(surface, events or [])
 
     def update(self, dt: float) -> None:
-        if self._ascii_globe is None:
-            return
+        if self._ascii_globe is None or not self.active:
+            return  # the globe projection is expensive; skip it while hidden
         self._globe_rotation_angle = (self._globe_rotation_angle + 0.008) % (2 * math.pi)
         self._ascii_globe.update(angle_x=0.0, angle_y=self._globe_rotation_angle)
 

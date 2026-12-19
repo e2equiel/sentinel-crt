@@ -57,6 +57,7 @@ class RadarModule(ScreenModule):
                 float(self._cfg("map_radius_m", 15000)),
                 dict(self.app.theme_colors),
             )
+            self.controller.use_map_tiles = False
         else:
             threading.Thread(target=self.controller.update_map_tiles, daemon=True).start()
 

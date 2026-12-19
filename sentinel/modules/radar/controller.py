@@ -35,6 +35,8 @@ class RadarController:
         self._map_area_rect = pygame.Rect(0, 0, 1, 1)
         self._visible_map_rect = pygame.Rect(0, 0, 1, 1)
         self._flight_panel_rect = pygame.Rect(0, 0, 1, 1)
+        self.use_map_tiles = True  # False when the 3D view replaces the Mapbox map
+        self._map_fetching = False
 
     # ------------------------------------------------------------------ configuration
     def configure_layout(
@@ -179,8 +181,16 @@ class RadarController:
                     self._closest_flight_photo_surface = None
 
         self._flight_screen_timer = time.time() + float(self._core_config.get("flight_screen_timeout", 10))
-        if self.map_surface is None:
-            threading.Thread(target=self.update_map_tiles, daemon=True).start()
+        if self.use_map_tiles and self.map_surface is None and not self._map_fetching:
+            self._map_fetching = True
+
+            def fetch():
+                try:
+                    self.update_map_tiles()
+                finally:
+                    self._map_fetching = False
+
+            threading.Thread(target=fetch, daemon=True).start()
 
     # ------------------------------------------------------------------ map handling
     def update_map_tiles(self) -> None:
