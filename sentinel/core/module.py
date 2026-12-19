@@ -106,6 +106,17 @@ class ScreenModule(ABC):
             surface (Any): Target drawing surface onto which the module should draw its content (e.g., a window, canvas, or buffer).
         """
 
+    def render_gl(self, gl: Any) -> bool:  # pragma: no cover - meant for subclasses
+        """
+        Draw an optional 3D layer behind the 2D surface (OpenGL renderer only).
+
+        ``gl`` is the app's :class:`~sentinel.gl.GLContext`. Call
+        ``gl.begin_scene()`` before drawing. When a module draws a 3D layer, its
+        :meth:`render` must leave the background transparent so the scene shows
+        through. Return True if something was drawn.
+        """
+        return False
+
     def handle_event(self, event: Any) -> None:  # pragma: no cover - meant for subclasses
         """
         Handle an input event dispatched to the active module.

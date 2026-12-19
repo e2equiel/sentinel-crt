@@ -251,6 +251,19 @@ class ModuleManager:
             return
         module.render(surface)
 
+    def render_gl(self, gl: Any) -> bool:
+        """Let the active module draw its optional 3D layer. Returns True if it did."""
+        if not self.current_screen:
+            return False
+        module = self._modules.get(self.current_screen)
+        if module is None:
+            return False
+        try:
+            return bool(module.render_gl(gl))
+        except Exception as exc:  # keep the 2D HUD alive if a 3D layer breaks
+            print(f"[ModuleManager] render_gl failed for '{self.current_screen}': {exc}")
+            return False
+
     def handle_event(self, event: Any) -> None:
         """
         Delegate an input/event to the currently active screen module.

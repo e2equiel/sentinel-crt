@@ -20,7 +20,7 @@ COLOR_BLACK = (0, 0, 0)
 
 
 class SentinelApp:
-    def __init__(self, fullscreen: Optional[bool] = None):
+    def __init__(self, fullscreen: Optional[bool] = None, renderer: str = "gl"):
         """Initialize the Sentinel runtime, services, and module manager."""
 
         pygame.init()
@@ -44,12 +44,32 @@ class SentinelApp:
         self.core_settings["fullscreen"] = fullscreen_enabled
         config.CONFIG["fullscreen"] = fullscreen_enabled
 
-        if fullscreen_enabled:
+        width = self.core_settings.get("screen_width", 640)
+        height = self.core_settings.get("screen_height", 480)
+        self.gl = None
+        if renderer == "gl":
+            try:
+                import sentinel.gl as sgl
+
+                render_size = tuple(self.core_settings.get("render_size", (width // 2, height // 2)))
+                self.gl = sgl.create((width, height), render_size, fullscreen_enabled)
+                info = self.gl.ctx.info
+                print(f"INFO: OpenGL renderer: {info['GL_RENDERER']} ({info['GL_VERSION']})")
+            except Exception as exc:
+                print(f"WARNING: OpenGL unavailable ({exc}); falling back to the SDL renderer.")
+                self.gl = None
+                pygame.display.quit()
+                pygame.display.init()
+        if self.gl is not None:
+            # Modules keep drawing on a pygame surface; it becomes the HUD layer.
+            self.screen = pygame.Surface((width, height), pygame.SRCALPHA)
+            self._display = None
+        elif fullscreen_enabled:
             self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         else:
-            width = self.core_settings.get("screen_width", 640)
-            height = self.core_settings.get("screen_height", 480)
             self.screen = pygame.display.set_mode((width, height))
+        self._last_drawn_screen = None
+        self._start_time = time.time()
 
         pygame.mouse.set_visible(False)
         self.clock = pygame.time.Clock()
@@ -267,7 +287,21 @@ class SentinelApp:
     def draw(self) -> None:
         """Render the active UI screen and header to the main display surface."""
 
-        self.screen.fill(COLOR_BLACK)
+        gl = self.gl
+        has_scene = False
+        if gl is not None:
+            gl.time = time.time() - self._start_time
+            current = self.module_manager.current_screen if self.module_manager else None
+            if current != self._last_drawn_screen:
+                if self._last_drawn_screen is not None:
+                    gl.compositor.snapshot()
+                    gl.compositor.trans = 0.0
+                self._last_drawn_screen = current
+            if self.module_manager:
+                has_scene = self.module_manager.render_gl(gl)
+
+        # With a 3D layer the HUD must stay transparent so the scene shows through.
+        self.screen.fill((0, 0, 0, 0) if has_scene else (0, 0, 0, 255))
 
         if self.module_manager:
             self.module_manager.render(self.screen)
@@ -277,6 +311,12 @@ class SentinelApp:
         if config.CONFIG.get('show_header', True):
             self.draw_header()
 
+        if gl is not None:
+            accent = tuple(c / 255.0 for c in self.current_theme_color)
+            gl.compositor.present(self.screen, time=gl.time, accent=accent,
+                                  gain=float(self.core_settings.get("bloom_gain", 0.9)))
+            if gl.compositor.trans < 1.0:
+                gl.compositor.trans += 1.0 / max(self.core_settings.get("fps", 30) * 0.7, 1)
         pygame.display.flip()
 
     def _draw_placeholder(self) -> None:
@@ -348,10 +388,16 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Launch the interface in fullscreen mode.",
     )
+    parser.add_argument(
+        "--renderer",
+        choices=("gl", "sdl"),
+        default="gl",
+        help="gl: OpenGL with 3D layers and bloom (falls back to sdl if unavailable); sdl: software only.",
+    )
     return parser.parse_args(argv)
 
 
 if __name__ == '__main__':
     args = parse_args()
-    app = SentinelApp(fullscreen=args.fullscreen)
+    app = SentinelApp(fullscreen=args.fullscreen, renderer=args.renderer)
     sys.exit(app.run())
