@@ -129,7 +129,7 @@ class Compositor:
         self.trans = 1.0
 
     # ---- scene ----------------------------------------------------------
-    def begin_scene(self, hi: bool = False, line_width: float = 1.0):
+    def begin_scene(self, hi: bool = False, line_width: float = 1.0, clip=None):
         """Bind a 3D target; call before a module draws its 3D layer.
 
         ``hi=False`` renders at the reduced render size (cheap fill, chunky
@@ -139,7 +139,13 @@ class Compositor:
         self._scene_src = self.scene_hi_tex if hi else self.scene_tex
         fbo.use()
         self.ctx.viewport = (0, 0, *size)  # after use(): use() resets it
+        self.ctx.scissor = None
         self.ctx.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
+        if clip is not None:
+            # clip is an output-pixel rect (pygame coords, y down); scale to this target.
+            sx, sy = size[0] / self.out_size[0], size[1] / self.out_size[1]
+            x, y, w, h = clip
+            self.ctx.scissor = (int(x * sx), int((self.out_size[1] - y - h) * sy), int(w * sx), int(h * sy))
         self.ctx.enable(moderngl.DEPTH_TEST)
         try:
             self.ctx.line_width = line_width
@@ -156,6 +162,7 @@ class Compositor:
                 gain: float = 0.0, threshold: float = 0.15):
         ctx = self.ctx
         ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
+        ctx.scissor = None
 
         self.hud_tex.write(pygame.image.tobytes(hud, "RGBA"))
         self.frame_fbo.use()

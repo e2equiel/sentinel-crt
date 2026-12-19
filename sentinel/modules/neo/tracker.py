@@ -16,6 +16,7 @@ class NEOTracker:
         self.api_key = api_key
         self.base_url = "https://api.nasa.gov/neo/rest/v1/feed"
         self.closest_neo: Optional[dict] = None
+        self.upcoming: list[dict] = []
         self.data_lock = threading.Lock()
 
     def fetch_data(self) -> None:
@@ -42,35 +43,38 @@ class NEOTracker:
                 print("WARNING: No NEOs found in the coming week.")
                 return
 
-            closest = min(
-                all_neos,
-                key=lambda neo: float(neo["close_approach_data"][0]["miss_distance"]["kilometers"]),
-            )
-            approach_info = closest["close_approach_data"][0]
-
+            summaries = sorted((self._summarize(neo) for neo in all_neos),
+                               key=lambda n: n["miss_distance_km"])
             with self.data_lock:
-                self.closest_neo = {
-                    "id": closest.get("id", "N/A"),
-                    "name": closest.get("name", "Unknown"),
-                    "diameter_m": int(
-                        closest.get("estimated_diameter", {})
-                        .get("meters", {})
-                        .get("estimated_diameter_max", 0)
-                    ),
-                    "is_hazardous": closest.get("is_potentially_hazardous_asteroid", False),
-                    "approach_date": approach_info.get("close_approach_date_full", "N/A"),
-                    "velocity_kmh": int(
-                        float(approach_info.get("relative_velocity", {}).get("kilometers_per_hour", 0))
-                    ),
-                    "miss_distance_km": int(
-                        float(approach_info.get("miss_distance", {}).get("kilometers", 0))
-                    ),
-                }
-
+                self.upcoming = summaries
+                self.closest_neo = summaries[0]
             print(f"INFO: Closest NEO identified: {self.closest_neo['name']}")
 
         except requests.RequestException as exc:  # pragma: no cover - network error path
             print(f"ERROR: Could not fetch NEO data: {exc}")
+
+    @staticmethod
+    def _summarize(neo: dict) -> dict:
+        approach = neo["close_approach_data"][0]
+        diam = neo.get("estimated_diameter", {}).get("meters", {})
+        return {
+            "id": neo.get("id", "N/A"),
+            "name": neo.get("name", "Unknown"),
+            "diameter_m": int(diam.get("estimated_diameter_max", 0)),
+            "diameter_min_m": int(diam.get("estimated_diameter_min", 0)),
+            "is_hazardous": neo.get("is_potentially_hazardous_asteroid", False),
+            "approach_date": approach.get("close_approach_date_full", "N/A"),
+            "approach_epoch_ms": approach.get("epoch_date_close_approach"),
+            "velocity_kmh": int(float(approach.get("relative_velocity", {}).get("kilometers_per_hour", 0))),
+            "miss_distance_km": int(float(approach.get("miss_distance", {}).get("kilometers", 0))),
+            "miss_distance_ld": float(approach.get("miss_distance", {}).get("lunar", 0)),
+            "magnitude": neo.get("absolute_magnitude_h"),
+        }
+
+    def get_upcoming(self) -> list[dict]:
+        """All NEOs of the coming week, closest miss distance first."""
+        with self.data_lock:
+            return [dict(n) for n in self.upcoming]
 
     def get_closest_neo_data(self) -> Optional[dict]:
         """Return the cached closest NEO information."""

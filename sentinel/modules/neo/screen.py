@@ -11,6 +11,11 @@ import pygame
 
 import config
 from .tracker import NEOTracker
+
+try:
+    from .film import NeoView
+except Exception:  # pragma: no cover - SDL-only installs without the GL stack
+    NeoView = None
 from sentinel.core import ScreenModule
 from sentinel.modules.common import draw_dashed_line
 
@@ -27,11 +32,14 @@ class NeoTrackerModule(ScreenModule):
         self.sphere_rotation_angle = 0.0
         self.planet_angles = [random.uniform(0, 2 * math.pi) for _ in range(4)]
         self.asteroid_path_progress = 0.0
+        self._view = None
 
     def on_load(self) -> None:
         api_key = config.CONFIG.get("nasa_api_key", "")
         self.neo_tracker = NEOTracker(api_key)
         self.neo_tracker.start_periodic_fetch(interval_hours=6)
+        if getattr(self.app, "gl", None) is not None and NeoView is not None:
+            self._view = NeoView()
 
     def on_show(self) -> None:
         if self.app:
@@ -42,6 +50,9 @@ class NeoTrackerModule(ScreenModule):
             return
 
         neo_data = self.neo_tracker.get_closest_neo_data()
+        if self._view is not None:
+            self._view.render_hud(surface, neo_data, self.neo_tracker.get_upcoming(), self.app)
+            return
         sphere_center_x = surface.get_width() // 2
         sphere_center_y = surface.get_height() // 2 + 20
         sphere_radius = 120
@@ -50,7 +61,20 @@ class NeoTrackerModule(ScreenModule):
         self._draw_neo_hud(surface, neo_data)
         self._draw_solar_system_map(surface, neo_data)
 
+    def render_gl(self, gl) -> bool:  # pragma: no cover - OpenGL rendering
+        if self._view is None or self.neo_tracker is None or self.app is None:
+            return False
+        cr = self.app.content_rect
+        clip = pygame.Rect(cr.left, cr.top, cr.width - 222, cr.height)
+        rect = pygame.Rect(cr.left, cr.top, cr.width - 222, cr.height - 118)
+        return self._view.render_gl(gl, self.neo_tracker.get_closest_neo_data(), self.app.current_theme_color,
+                                    rect, self.app.screen.get_size(), clip=clip)
+
     def update(self, dt: float) -> None:
+        if self._view is not None:
+            if self.active:
+                self._view.update(dt)
+            return
         self.sphere_rotation_angle = (self.sphere_rotation_angle + 0.005) % (2 * math.pi)
         self.planet_angles[0] = (self.planet_angles[0] + 0.010) % (2 * math.pi)
         self.planet_angles[1] = (self.planet_angles[1] + 0.007) % (2 * math.pi)

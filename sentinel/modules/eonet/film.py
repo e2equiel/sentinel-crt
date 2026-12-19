@@ -125,7 +125,7 @@ class EonetView:
         shift[0, 3] = rect.centerx / out_size[0] * 2 - 1
         shift[1, 3] = 1 - rect.centery / out_size[1] * 2
         self.mvp = shift @ proj @ look_at(eye, (0, 0, 0))
-        gl.begin_scene(hi=True, line_width=2.0)
+        gl.begin_scene(hi=True, line_width=2.0, clip=rect.inflate(0, 60).move(0, 30))
         # The eye is fixed; express it in model space for the hidden-line test.
         self.globe.render(self.mvp, self.model, eye, batch, tint=color)
         return True
