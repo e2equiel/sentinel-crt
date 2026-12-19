@@ -121,13 +121,18 @@ DEFAULT_MODULES = {
         "enabled": True,
         "config": {},
     },
+    "world": {
+        "module": "sentinel.modules.world:WorldModule",
+        "enabled": True,
+        "config": {},
+    },
 }
 
 
 DEFAULT_PRIORITIES = {
     "timeout_seconds": 15,
     "idle": {
-        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky", "launch", "watch", "pulse", "dsn", "orrery"],
+        "cycle": ["camera", "neo_tracker", "eonet_globe", "orbital", "space_weather", "meteo", "sky", "launch", "watch", "pulse", "dsn", "orrery", "world"],
         "dwell_seconds": 20,
     },
     "rules": [
