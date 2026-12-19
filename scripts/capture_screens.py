@@ -105,7 +105,8 @@ def main():
                 dt = app.clock.tick(30) / 1000.0
                 app.handle_events()
                 app.update(dt)
-                app.module_manager.set_active(name)  # keep priorities from switching away
+                if app.module_manager.current_screen != name:
+                    app.module_manager.set_active(name)  # keep priorities from switching away
                 app.draw()
                 busy += time.perf_counter() - t_frame
                 frames += 1

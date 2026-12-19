@@ -25,7 +25,7 @@ from sentinel.ui import kit
 from . import ephem
 
 ASSET = Path(__file__).resolve().parents[2] / "assets" / "geo" / "sky.npz"
-REDRAW_S = 6.0
+REDRAW_S = 20.0
 DWELL = 6.0
 
 STAR_NAMES = {
@@ -106,7 +106,6 @@ class SkyModule(ScreenModule):
     def on_show(self) -> None:
         if self.app:
             self.app.header_title_text = "S.E.N.T.I.N.E.L. // SKY"
-        self.layer = None
 
     # ------------------------------------------------------------ geometry
     def _chart(self):
@@ -144,11 +143,14 @@ class SkyModule(ScreenModule):
             self.events = self._scan_events(now)
             self.events_t = now
 
-    def _rebuild(self, color):
+    def _rebuild(self, color, target: pygame.Surface):
         now = time.time()
-        c, r = self._chart()
-        size = self.app.screen.get_size()
-        layer = pygame.Surface(size, pygame.SRCALPHA)
+        c0, r = self._chart()
+        # the layer covers only the chart and shares the HUD's pixel format (fast blits on the Pi)
+        self.layer_pos = (c0[0] - r - 4, c0[1] - r - 4)
+        c = (r + 4, r + 4)
+        layer = pygame.Surface((2 * r + 8, 2 * r + 8), pygame.SRCALPHA, target)
+        layer.fill((0, 0, 0, 0))
         m = ephem.horizon_matrix(now, self.lat, self.lon)
         self.bodies, self.moon_f = ephem.bodies(now, self.lat, self.lon)
         daylight = self.bodies["SUN"].alt > -6
@@ -191,12 +193,12 @@ class SkyModule(ScreenModule):
         for i in vis:
             hr = int(self.stars[i, 3])
             if hr in STAR_NAMES and mags[i] < 1.6:
-                targets.append((STAR_NAMES[hr], float(mags[i]), float(xs[i]), float(ys[i]), float(alts[i])))
+                targets.append((STAR_NAMES[hr], float(mags[i]), float(xs[i]) + self.layer_pos[0], float(ys[i]) + self.layer_pos[1], float(alts[i])))
         for name, b in self.bodies.items():
             if name == "SUN" or b.alt <= 0:
                 continue
             v = ephem.radec_vec(b.ra, b.dec)[None, :].astype(np.float32)
-            bx, by, _ = self._project(m, v, c, r)
+            bx, by, _ = self._project(m, v, c0, r)
             mag = b.mag
             targets.append((name, mag, float(bx[0]), float(by[0]), b.alt))
         targets.sort(key=lambda x: x[1])
@@ -214,7 +216,7 @@ class SkyModule(ScreenModule):
         color = app.current_theme_color
         t = app.section_time
         if self.layer is None or time.time() - self.layer_t > REDRAW_S or self.layer_color != color:
-            self._rebuild(color)
+            self._rebuild(color, surface)
         c, r = self._chart()
 
         # rim with azimuth ticks and cardinal letters (drawn live for the intro sweep)
@@ -234,14 +236,15 @@ class SkyModule(ScreenModule):
                 # reveal the static layer with a growing circle from the zenith
                 rr = int(r * kit.ease(t, 0.5, 1.0)) + 2
                 mask = pygame.Surface((2 * rr, 2 * rr), pygame.SRCALPHA)
-                mask.blit(self.layer, (0, 0), (c[0] - rr, c[1] - rr, 2 * rr, 2 * rr))
+                lx, ly = self.layer_pos
+                mask.blit(self.layer, (0, 0), (c[0] - rr - lx, c[1] - rr - ly, 2 * rr, 2 * rr))
                 hole = pygame.Surface((2 * rr, 2 * rr), pygame.SRCALPHA)
                 pygame.draw.circle(hole, (255, 255, 255, 255), (rr, rr), rr)
                 mask.blit(hole, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
                 surface.blit(mask, (c[0] - rr, c[1] - rr))
                 pygame.draw.circle(surface, kit.dim(color), c, rr, 1)
             else:
-                surface.blit(self.layer, (0, 0))
+                surface.blit(self.layer, self.layer_pos)
 
         # planets and moon (labels), drawn live
         for name, mag, x, y, alt in self.targets:
