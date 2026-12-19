@@ -13,6 +13,7 @@ idle:
     - sky
     - launch
     - watch
+    - pulse
   dwell_seconds: 20
 rules:
   - when:

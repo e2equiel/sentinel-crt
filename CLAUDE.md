@@ -128,6 +128,7 @@ Modules are independent screens that can be displayed. Each module:
 - **sky**: planisphere of tonight's sky (stars, constellations, Moon, planets), computed locally
 - **launch**: upcoming orbital launches on a globe with countdown (The Space Devs)
 - **watch**: 24 h Frigate activity matrix, object tally and event log (snapshots only from allowed cameras)
+- **pulse**: Argentine dollar quotes, country risk, CPI and crypto
 
 ### OpenGL renderer and UI kit
 

@@ -17,18 +17,20 @@ USER_AGENT = "sentinel-crt/1.0 (home display)"
 class Feed:
     """Fetch a JSON URL every ``interval`` seconds in a background thread.
 
-    ``parse`` turns the response JSON into whatever the screen needs. The last
-    good raw response is cached on disk so a restart shows data immediately
-    and does not hammer rate-limited APIs.
+    ``parse`` turns the response JSON into whatever the screen needs. ``prepare``
+    trims the raw JSON first (for example to the last N points of a long
+    history) and is what gets cached. The last good response is cached on disk
+    so a restart shows data immediately and does not hammer rate-limited APIs.
     """
 
     def __init__(self, name: str, url: str | Callable[[], str], interval: float,
                  parse: Callable[[Any], Any] = lambda x: x, timeout: float = 15.0,
-                 min_cache_age: float = 0.0):
+                 min_cache_age: float = 0.0, prepare: Callable[[Any], Any] = lambda x: x):
         self.name = name
         self.url = url
         self.interval = interval
         self.parse = parse
+        self.prepare = prepare
         self.timeout = timeout
         self.data: Any = None
         self.updated = 0.0
@@ -51,7 +53,7 @@ class Feed:
         try:
             r = requests.get(url, timeout=self.timeout, headers={"User-Agent": USER_AGENT})
             r.raise_for_status()
-            raw = r.json()
+            raw = self.prepare(r.json())
             self.data = self.parse(raw)
             self.updated = time.time()
             self.error = None
