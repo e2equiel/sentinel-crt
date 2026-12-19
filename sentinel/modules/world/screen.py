@@ -60,6 +60,8 @@ class WorldModule(ScreenModule):
         self.layer_color = None
         self.home = (0.0, 0.0)
         self.sun = self.moon = (0.0, 0.0)
+        self.home_day = None  # (sunrise, sunset, day length s) for today at home
+        self.home_day_t = 0.0
 
     def on_load(self) -> None:
         self.home = home_location(self)
@@ -72,7 +74,7 @@ class WorldModule(ScreenModule):
         cr = self.app.content_rect
         w = cr.width - 176
         h = w // 2
-        return pygame.Rect(cr.left, cr.top + max(0, (cr.height - h) // 2 - 10), w, h)
+        return pygame.Rect(cr.left + 4, cr.top + 30, w - 8, h - 4)
 
     def _xy(self, lat, lon, r):
         return r.left + (lon + 180) / 360 * r.width, r.top + (90 - lat) / 180 * r.height
@@ -134,6 +136,32 @@ class WorldModule(ScreenModule):
         self.night = layer
         self.night_t = t
 
+    def _home_day(self, now: float):
+        """Today's sunrise and sunset at home, from a 5-minute scan of the Sun's altitude."""
+        lat, lon = self.home
+        start = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        rise = sset = None
+        prev = None
+        for k in range(0, 24 * 12 + 1):
+            ts = start + k * 300
+            up = ephem.bodies(ts, lat, lon)[0]["SUN"].alt > -0.83
+            if prev is not None and up != prev:
+                if up and rise is None:
+                    rise = ts
+                elif not up and rise is not None and sset is None:
+                    sset = ts
+            prev = up
+        length = (sset - rise) if rise and sset else None
+        return rise, sset, length
+
+    def update(self, dt: float) -> None:
+        if not self.active:
+            return
+        now = time.time()
+        if self.home_day is None or now - self.home_day_t > 1800:
+            self.home_day = self._home_day(now)
+            self.home_day_t = now
+
     # ------------------------------------------------------------ HUD
     def render(self, surface: pygame.Surface) -> None:  # pragma: no cover - Pygame rendering
         app = self.app
@@ -179,6 +207,45 @@ class WorldModule(ScreenModule):
         for lon in range(-150, 181, 60):
             x, _ = self._xy(0, lon, r)
             kit.text(surface, f"{abs(lon)}{'E' if lon > 0 else 'W' if lon < 0 else ''}", (x, r.bottom + 6), kit.faint(color), "xs", "midtop")
+
+        kit.text(surface, "DAY AND NIGHT, LIVE // DOTS DEEPEN WITH DARKNESS", (r.left - 4, r.top - 24), kit.dim(color), "xs")
+        kit.text(surface, "TERMINATOR", (r.right + 4, r.top - 24), kit.AMBER, "xs", "topright")
+
+        # ---- home daylight strip
+        cr = app.content_rect
+        if self.home_day:
+            rise, sset, length = self.home_day
+            hb = pygame.Rect(r.left - 4, r.bottom + 28, r.width + 8, cr.bottom - r.bottom - 28)
+            kit.rule(surface, hb.left, hb.right, hb.top, kit.faint(color))
+            hl = math.radians(self.home[0])
+            alt = math.degrees(math.asin(math.sin(hl) * math.sin(math.radians(self.sun[0]))
+                                         + math.cos(hl) * math.cos(math.radians(self.sun[0])) * math.cos(math.radians(self.home[1] - self.sun[1]))))
+            cells = [("HOME SUNRISE", datetime.fromtimestamp(rise).strftime("%H:%M") if rise else "--:--", color),
+                     ("SUNSET", datetime.fromtimestamp(sset).strftime("%H:%M") if sset else "--:--", color),
+                     ("DAYLIGHT", f"{int(length // 3600)}H {int(length % 3600 // 60):02d}M" if length else "--", kit.INK),
+                     ("SUN ALT", f"{alt:+.0f} DEG", kit.AMBER if alt > 0 else kit.dim(color))]
+            cw = hb.width / len(cells)
+            for i, (label, val, col) in enumerate(cells):
+                if kit.ease(t, 0.6 + i * 0.08, 0.2) <= 0:
+                    break
+                x = hb.left + i * cw
+                kit.text(surface, label, (x, hb.top + 8), kit.dim(color), "xs")
+                kit.text(surface, val, (x, hb.top + 22), col, "l")
+            # daylight bar: today's 24 h with the day span and a now marker
+            bar = pygame.Rect(hb.left, hb.top + 54, hb.width, 6)
+            if bar.bottom < cr.bottom:
+                start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+                for h in range(0, 25, 3):
+                    hx = bar.left + int(h / 24 * bar.width)
+                    surface.fill(kit.faint(color), (hx, bar.top - 2, 1, bar.height + 4))
+                    if h % 6 == 0:
+                        kit.text(surface, f"{h:02d}", (hx, bar.bottom + 5), kit.faint(color), "xs", "midtop")
+                if rise and sset:
+                    x0 = bar.left + (rise - start) / 86400 * bar.width
+                    x1 = bar.left + (sset - start) / 86400 * bar.width
+                    surface.fill(kit.dim(color), (int(x0), bar.top, int(x1 - x0), bar.height))
+                xn = bar.left + (now - start) / 86400 * bar.width
+                surface.fill(kit.INK, (int(xn) - 1, bar.top - 4, 2, bar.height + 8))
 
         # ---- clocks
         cr = app.content_rect
