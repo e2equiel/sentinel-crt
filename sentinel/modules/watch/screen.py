@@ -158,12 +158,18 @@ class WatchModule(ScreenModule):
             return
         now = time.time()
 
-        # ---- activity matrix (cameras x last 24 hours)
-        counts: Dict[str, np.ndarray] = {}
-        for e in evs:
-            h = int((now - e["start_time"]) // 3600)
-            if 0 <= h < 24:
-                counts.setdefault(e["camera"], np.zeros(24, int))[23 - h] += 1
+        # ---- activity matrix (cameras x last 24 hours), aggregated only when data or the minute changes
+        key = (self.updated, int(now // 60))
+        if getattr(self, "_agg_key", None) != key:
+            counts: Dict[str, np.ndarray] = {}
+            for e in evs:
+                h = int((now - e["start_time"]) // 3600)
+                if 0 <= h < 24:
+                    counts.setdefault(e["camera"], np.zeros(24, int))[23 - h] += 1
+            self._agg = (counts, Counter(e["label"] for e in evs),
+                         sorted(evs, key=lambda e: -e["start_time"])[:24])
+            self._agg_key = key
+        counts, tally, recent = self._agg
         cams = sorted(counts, key=lambda c: -counts[c].sum())[:8]
         mx = pygame.Rect(cr.left, cr.top + 14, cr.width - 226, 20 + len(cams) * 18)
         kit.text(surface, "ACTIVITY // LAST 24 H", (mx.left, cr.top), kit.dim(color), "xs")
@@ -197,7 +203,6 @@ class WatchModule(ScreenModule):
         pygame.draw.line(surface, kit.AMBER, (sweep, mx.top - 4), (sweep, base), 1)
 
         # ---- label tally
-        tally = Counter(e["label"] for e in evs)
         ty = base + 22
         kit.text(surface, "OBJECTS", (cr.left, ty), kit.dim(color), "xs")
         ty += 14
@@ -217,7 +222,6 @@ class WatchModule(ScreenModule):
         # ---- event log (newest first)
         log_top = ty + 8
         kit.rule(surface, cr.left, mx.right, log_top - 4, kit.faint(color))
-        recent = sorted(evs, key=lambda e: -e["start_time"])
         rows = max(0, (cr.bottom - log_top) // 14)
         for i, e in enumerate(recent[:rows]):
             if kit.ease(t, 0.8 + i * 0.05, 0.1) <= 0:
