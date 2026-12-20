@@ -75,3 +75,26 @@ sequence:
       topic: sentinel/face/say
       payload: "{{ assist.response.speech.plain.speech }}"
 ```
+
+### Talking to it
+
+The face can answer by voice through a Wyoming satellite on the Pi. It hears
+through the microphone of the camera on top of the TV: ffmpeg reads only the
+audio of Frigate's go2rtc restream. Home Assistant listens for the wake word
+and runs the Assist pipeline. The satellite publishes each reply to the face
+with `scripts/face_say.py`.
+
+Install on the Pi:
+
+```bash
+git clone https://github.com/rhasspy/wyoming-satellite ~/wyoming-satellite
+python3 -m venv ~/wyoming-satellite/.venv
+~/wyoming-satellite/.venv/bin/pip install -e ~/wyoming-satellite
+sudo cp ~/sentinel-crt/scripts/sentinel-voice.service /etc/systemd/system/
+sudo systemctl enable --now sentinel-voice
+```
+
+Home Assistant finds the satellite through zeroconf (Wyoming Protocol,
+port 10700). Give it a pipeline with a wake word: the "Sentinel" pipeline
+uses openWakeWord "hey jarvis", OpenAI and the cloud speech-to-text in
+es-AR. Set `SENTINEL_VOICE_GAIN` if the camera microphone is too quiet.

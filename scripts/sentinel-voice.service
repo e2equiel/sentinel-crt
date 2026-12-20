@@ -1,0 +1,18 @@
+# Assist voice satellite for the face (see docs/modules/face.md).
+# Install: sudo cp scripts/sentinel-voice.service /etc/systemd/system/ &&
+#          sudo systemctl enable --now sentinel-voice
+[Unit]
+Description=Sentinel CRT voice satellite (camera mic -> Home Assistant Assist -> face)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=e2equiel
+WorkingDirectory=/home/e2equiel/sentinel-crt
+ExecStart=/home/e2equiel/sentinel-crt/scripts/run_voice_satellite.sh
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
