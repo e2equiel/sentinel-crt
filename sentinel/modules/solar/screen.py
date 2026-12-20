@@ -1,9 +1,12 @@
 """SPACE WEATHER screen: the Sun, the solar wind and Earth, driven by NOAA SWPC data.
 
-Scene (left): a rotating wireframe Sun with coronal loops, solar-wind streams
-flowing at the measured speed, and Earth behind its bow shock (which moves
-closer when the wind pressure rises). Panel (right): NOAA R/S/G scales, Kp
-for the last three days, X-ray flare class and solar wind.
+Scene (left): a large wireframe Sun with a flickering corona and an active
+region that pulses with the current X-ray class; every few seconds an
+eruption leaves it and travels at the measured wind speed until it strikes
+the bow shock. Earth sits inside its magnetosphere (field lines squeezed on
+the day side, swept into a tail behind) with aurora ovals sized by Kp. The
+view is rolled so the Sun-Earth line runs up the diagonal. Panel (right):
+NOAA R/S/G scales, Kp for the last three days, X-ray flare class and wind.
 """
 
 from __future__ import annotations
@@ -27,8 +30,13 @@ try:
 except Exception:  # pragma: no cover - SDL-only installs
     Globe = None
 
-EARTH_X = 7.0
-EARTH_R = 0.42
+EARTH_X = 3.9
+EARTH_R = 0.2
+ROLL = math.radians(30)
+MS0 = 0.62          # magnetopause standoff at nominal wind pressure (world units, not to scale)
+CME_PERIOD = 11.0   # seconds between eruptions at 400 km/s
+AU_KM = 149.6e6
+FLARE_LEVEL = {"A": 0.3, "B": 0.45, "C": 0.65, "M": 0.85, "X": 1.0}
 SCALE_TEXT = {"R": "RADIO BLACKOUT", "S": "RADIATION STORM", "G": "GEOMAG STORM"}
 
 
@@ -49,8 +57,8 @@ class SpaceWeatherModule(ScreenModule):
         self.yaw = 0.0
         rng = random.Random(7)
         # solar-wind streamlines: start height/depth offsets and phase
-        self.streams = [(rng.uniform(-1.6, 1.6), rng.uniform(-1.6, 1.6), rng.random()) for _ in range(44)]
-        self.loops = [(rng.uniform(-35, 35), rng.uniform(0, 360), rng.uniform(6, 14)) for _ in range(4)]
+        self.streams = [(rng.uniform(-1.4, 1.4), rng.uniform(-1.4, 1.4), rng.random()) for _ in range(40)]
+        self.loops = [(rng.uniform(-35, 35), rng.uniform(0, 360), rng.uniform(6, 14)) for _ in range(6)]
         self._data = None
         self._storm = False
 
@@ -79,11 +87,76 @@ class SpaceWeatherModule(ScreenModule):
             self.report_state(None)
         self._storm = storm
         if self.active:
-            self.yaw = 0.28 * math.sin(time.monotonic() * 0.05)  # gentle sway, keeps both bodies framed
+            self.yaw = -0.3 + 0.12 * math.sin(time.monotonic() * 0.05)  # gentle sway, keeps both bodies framed
 
     def _rects(self):
         cr = self.app.content_rect
         return pygame.Rect(cr.left, cr.top, cr.width - 220, cr.height), pygame.Rect(cr.right - 212, cr.top, 212, cr.height)
+
+    # ------------------------------------------------------------ geometry
+    def _corona(self):
+        """Radial streamers: random directions, longer near the solar equator."""
+        rng = np.random.default_rng(11)
+        d = rng.normal(size=(220, 3))
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        ln = 0.18 + rng.random(220) * 1.15 * (1.0 - np.abs(d[:, 1]) * 0.75) ** 2
+        return d.astype(np.float32), ln.astype(np.float32), (rng.random(220) * 6.3).astype(np.float32)
+
+    def _magnetosphere(self, ms: float):
+        """Field lines in one meridian plane (x sunward-negative, y up), as 2D segment pairs."""
+        segs, tail = [], []
+        lat = np.linspace(-1.0, 1.0, 31)
+        for k in (0.36, 0.52, 0.7, 0.88):
+            lw = ms * k
+            if lw < EARTH_R * 1.25:
+                continue
+            l0 = math.acos(math.sqrt(EARTH_R / lw))
+            la = lat * l0
+            r = lw * np.cos(la) ** 2
+            for side in (-1.0, 1.0):  # sunward side compressed, night side stretched
+                stretch = 1.0 if side < 0 else 1.0 + 1.6 * k ** 2
+                pts = np.stack([side * r * np.cos(la) * stretch, r * np.sin(la)], 1)
+                segs.append(np.stack([pts[:-1], pts[1:]], 1))
+        s = np.linspace(0, 1, 16)[:, None]
+        for h in (0.42, 0.62, 0.82, 1.0):  # open lines swept back into the magnetotail
+            for sy in (1.0, -1.0):
+                p0 = np.array([-EARTH_R * 0.3, sy * EARTH_R * 0.95])
+                p1 = np.array([-ms * 0.45, sy * ms * h * 1.15])
+                p2 = np.array([ms * 0.7, sy * ms * h])
+                bez = (1 - s) ** 2 * p0 + 2 * (1 - s) * s * p1 + s ** 2 * p2
+                bez = np.vstack([bez, [ms * 4.5, sy * ms * h * 1.12]])
+                tail.append(np.stack([bez[:-1], bez[1:]], 1))
+        y = np.linspace(-1.9, 1.9, 25) * ms  # magnetopause outline
+        mp = np.stack([-ms + y ** 2 / (2.4 * ms), y], 1)
+        return (np.concatenate(segs).astype(np.float32), np.concatenate(tail).astype(np.float32),
+                np.stack([mp[:-1], mp[1:]], 1).astype(np.float32))
+
+    @staticmethod
+    def _spin_planes(seg2d: np.ndarray, phis, x0: float) -> np.ndarray:
+        """Rotate 2D meridian segments about the Sun-Earth (x) axis into 3D, flattened to vertices."""
+        out = []
+        for ph in phis:
+            c, s_ = math.cos(ph), math.sin(ph)
+            v = np.empty(seg2d.shape[:2] + (3,), np.float32)
+            v[..., 0] = seg2d[..., 0] + x0
+            v[..., 1] = seg2d[..., 1] * c
+            v[..., 2] = seg2d[..., 1] * s_
+            out.append(v.reshape(-1, 3))
+        return np.concatenate(out)
+
+    @staticmethod
+    def _verts(b, pts, col_a, col_b=None):
+        """Append segment vertices; with col_b the colour fades from the first to the second vertex."""
+        n = len(pts)
+        c = np.empty((n, 7), np.float32)
+        c[:, :3] = pts
+        if col_b is None:
+            c[:, 3:6] = col_a if np.ndim(col_a) == 1 else col_a
+        else:
+            c[0::2, 3:6], c[1::2, 3:6] = col_a, col_b
+        c[:, 6] = 1.0
+        b.chunks.append(c)
+        b.count += n
 
     # ------------------------------------------------------------ 3D
     def render_gl(self, gl) -> bool:  # pragma: no cover - OpenGL rendering
@@ -95,89 +168,168 @@ class SpaceWeatherModule(ScreenModule):
         rect, _ = self._rects()
         out = self.app.screen.get_size()
         t = time.monotonic()
-        amber = np.array([v / 255 for v in kit.AMBER])
-        c = np.array([v / 255 for v in color])
-        ink = np.array([v / 255 for v in kit.INK])
+        amber = np.array([v / 255 for v in kit.AMBER], np.float32)
+        c = np.array([v / 255 for v in color], np.float32)
+        ink = np.array([v / 255 for v in kit.INK], np.float32)
+        d = self._data
         b = LineBatch()
 
-        # Sun: latitude rings (static) plus meridians that rotate, all as one array each
+        wind = d["wind"]
+        speed = float(wind.get("proton_speed") or 400.0)
+        density = float(wind.get("proton_density") or 5.0)
+        kp = d["kp"][-1][1] if d["kp"] else 1.0
+        flux = d["xray"][-1] if d["xray"] else None
+        level = FLARE_LEVEL.get(flare_class(flux)[:1], 0.3)
+        # magnetopause standoff shrinks with ram pressure ~ (n v^2)^(-1/6); the bow shock sits outside it
+        pf = (max(density, 0.5) * speed ** 2 / (5 * 400 ** 2)) ** (-1 / 6)
+        ms = MS0 * min(max(pf, 0.6), 1.4)
+        shock = ms * 1.4
+        if getattr(self, "_ms_key", None) != round(ms, 3):
+            self._ms_key = round(ms, 3)
+            self._mag = self._magnetosphere(ms)
+
+        target = np.array([1.8, 0.15, 0.0], np.float32)
+        dist = 9.0
+        eye = target + np.array([math.sin(self.yaw) * dist, 2.6, math.cos(self.yaw) * dist], np.float32)
+
+        # --- the Sun: latitude rings, rotating meridians, a glow of rings around the limb
         spin = t * 0.12
         if not hasattr(self, "_rings"):
             a = np.linspace(0, 2 * np.pi, 49)
-            la = np.radians(np.arange(-60, 61, 30))[:, None]
+            la = np.radians(np.arange(-60, 61, 20))[:, None]
             ring = np.stack([np.cos(a) * np.cos(la), np.broadcast_to(np.sin(la), (len(la), 49)), np.sin(a) * np.cos(la)], -1)
-            self._rings = np.stack([ring[:, :-1], ring[:, 1:]], 2).reshape(-1, 3)
+            self._rings = np.stack([ring[:, :-1], ring[:, 1:]], 2).reshape(-1, 3).astype(np.float32)
             self._mer_la = np.linspace(-np.pi / 2, np.pi / 2, 25)
-        b._add(self._rings, amber * 0.8)
+            ca = np.linspace(0, 2 * np.pi, 97)
+            self._circ = np.stack([np.cos(ca), np.sin(ca)], 1).astype(np.float32)
+            self._cor = self._corona()
+        self._verts(b, self._rings, amber * 0.7)
         lo = (spin + np.arange(12) * np.pi / 6)[:, None]
         la = self._mer_la
         mer = np.stack([np.cos(la) * np.cos(lo), np.broadcast_to(np.sin(la), (12, 25)), np.cos(la) * np.sin(lo)], -1)
-        b._add(np.stack([mer[:, :-1], mer[:, 1:]], 2).reshape(-1, 3), amber * 0.55)
-        # coronal loops anchored on the surface, rotating with it
+        self._verts(b, np.stack([mer[:, :-1], mer[:, 1:]], 2).reshape(-1, 3), amber * 0.45)
+        view = eye / np.linalg.norm(eye)
+        u = np.cross(view, [0.0, 1.0, 0.0]); u /= np.linalg.norm(u)
+        w = np.cross(u, view)
+        circ = self._circ[:, :1] * u + self._circ[:, 1:] * w
+        pairs = np.stack([circ[:-1], circ[1:]], 1).reshape(-1, 3)
+        for r, k in ((1.0, 1.0), (1.035, 0.75), (1.08, 0.5), (1.14, 0.32), (1.22, 0.18)):
+            self._verts(b, pairs * r + view * 0.05, amber * k)
+
+        # corona: streamers flickering around the limb, bright at the base, fading outward
+        dirs, ln, ph = self._cor
+        L = ln * (0.75 + 0.25 * np.sin(t * 0.7 + ph)) * (0.8 + 0.4 * level)
+        seg = np.empty((len(dirs) * 2, 3), np.float32)
+        seg[0::2] = dirs * 1.03
+        seg[1::2] = dirs * (1.03 + L)[:, None]
+        self._verts(b, seg, amber, amber * 0.08)
+
+        # coronal loops rising off the surface, rotating with it
         for lat, lon, h in self.loops:
-            lo = math.radians(lon) + spin
-            la = math.radians(lat)
-            base = np.array([math.cos(la) * math.cos(lo), math.sin(la), math.cos(la) * math.sin(lo)])
+            lo_ = math.radians(lon) + spin
+            la_ = math.radians(lat)
+            base = np.array([math.cos(la_) * math.cos(lo_), math.sin(la_), math.cos(la_) * math.sin(lo_)])
             side = np.cross(base, [0.0, 1.0, 0.0])
             side /= np.linalg.norm(side) + 1e-9
-            s = np.linspace(0, math.pi, 17)[:, None]
-            pts = base * (1 + math.radians(h) * 3 * np.sin(s)) + side * np.cos(s) * 0.18
-            b.polyline(pts, ink * (0.6 + 0.4 * math.sin(t * 2 + lon)))
+            s_ = np.linspace(0, math.pi, 17)[:, None]
+            pts = base * (1 + math.radians(h) * 3.2 * np.sin(s_)) + side * np.cos(s_) * 0.16
+            b.polyline(pts, amber * (0.6 + 0.4 * math.sin(t * 2 + lon)))
 
-        # solar wind: dashes flowing sun -> earth, bent around the bow shock (vectorized)
-        wind = self._data["wind"]
-        speed = float(wind.get("proton_speed") or 400.0)
-        density = float(wind.get("proton_density") or 5.0)
-        # bow-shock standoff shrinks with ram pressure ~ (n v^2)^(-1/6)
-        standoff = EARTH_R * 2.6 * (max(density, 0.5) * speed ** 2 / (5 * 400 ** 2)) ** (-1 / 6)
-        standoff = min(max(standoff, EARTH_R * 1.6), EARTH_R * 3.2)
-        flow = speed / 400.0 * 0.22
+        # active region facing Earth: pulses brighter with the current X-ray flare class
+        pulse = 0.5 + 0.5 * math.sin(t * 3.0)
+        for rr in (3.0, 6.0, 9.5):
+            b.surface_circle(12.0, 90.0, rr * (0.9 + 0.2 * pulse), amber * (0.4 + 0.6 * level * (1 - rr / 14)), r=1.01, n=20)
+
+        # --- eruption: a shell launched from the active region, travelling at the measured wind speed
+        period = CME_PERIOD * min(max(400.0 / speed, 0.5), 1.6)
+        phase = (t % period) / period
+        x_hit = EARTH_X - shock
+        front = 1.05 + phase / 0.8 * (x_hit - 1.05)
+        if phase < 0.8:
+            fade = 1.0 - 0.6 * phase
+            for ang in (7.0, 14.0, 21.0, 28.0):
+                aa = math.radians(ang)
+                ring = np.empty((97, 3), np.float32)
+                ring[:, 0] = front * math.cos(aa)
+                ring[:, 1] = front * math.sin(aa) * self._circ[:, 0] + 0.2
+                ring[:, 2] = front * math.sin(aa) * self._circ[:, 1]
+                self._verts(b, np.stack([ring[:-1], ring[1:]], 1).reshape(-1, 3),
+                            ink * fade * (1.0 - ang / 40.0))
+        hit = max(0.0, 1.0 - (phase - 0.8) / 0.15) if phase >= 0.8 else 0.0
+
+        # --- solar wind: dashes flowing sun -> earth, bent around the bow shock (vectorized)
+        flow = speed / 400.0 * 0.2
         if not hasattr(self, "_st"):
             st = np.array(self.streams)
             self._st = np.repeat(st, 3, 0)
             self._st[:, 2] += np.tile(np.arange(3) / 3, len(st))
-        y0, z0, ph = self._st[:, 0], self._st[:, 1], self._st[:, 2]
-        u = (ph + t * flow) % 1.0
-        x = 1.15 + u * (EARTH_X + 1.5 - 1.15)
-        y, z = y0 * (0.5 + 0.5 * u), z0 * (0.5 + 0.5 * u)
-        dx = x - (EARTH_X - standoff)
+        y0, z0, ph0 = self._st[:, 0], self._st[:, 1], self._st[:, 2]
+        uu = (ph0 + t * flow) % 1.0
+        x = 1.3 + uu * (EARTH_X + 2.0 - 1.3)
+        y, z = y0 * (0.45 + 0.4 * uu), z0 * (0.45 + 0.4 * uu)
+        dx = x - x_hit
         r = np.maximum(np.hypot(y, z), 1e-3)
-        lim = standoff * 1.8 + dx * 0.9
-        push = np.where((dx > 0) & (r < lim), lim / r, 1.0)
+        lim = shock * 1.05 + np.maximum(dx, 0) * 0.85
+        push = np.where((dx > -0.1) & (r < lim), lim / r, 1.0)
         p0 = np.stack([x, y * push, z * push], 1)
-        p1 = p0 + np.array([0.28, 0.0, 0.0])
-        n = len(p0)
-        seg = np.empty((n * 2, 7), np.float32)
-        seg[0::2, :3], seg[1::2, :3] = p0, p1
-        k = (0.35 + 0.5 * (1 - u))[:, None] * c
-        seg[0::2, 3:6] = seg[1::2, 3:6] = k
-        seg[:, 6] = 1.0
-        b.chunks.append(seg)
-        b.count += len(seg)
-        # bow shock: a paraboloid outline in two planes, sunward of Earth
-        s = np.linspace(-1.0, 1.0, 21)
-        for plane in (0, 1):
-            xs = EARTH_X - standoff + (s * standoff * 1.9) ** 2 / (2 * standoff)
-            off = s * standoff * 1.9
-            pts = np.stack([xs, off if plane == 0 else np.zeros_like(s), np.zeros_like(s) if plane == 0 else off], 1)
-            b.polyline(pts, ink * 0.6)
+        p1 = p0 + np.array([0.2, 0.0, 0.0], np.float32)
+        seg = np.empty((len(p0) * 2, 3), np.float32)
+        seg[0::2], seg[1::2] = p0, p1
+        k = (0.25 + 0.45 * np.sin(uu * np.pi))[:, None]
+        cols = np.repeat(k * c, 2, 0)
+        self._verts(b, seg, cols)
 
-        target = np.array([3.7, 0.0, 0.0], np.float32)
-        dist = 17.5
-        eye = target + np.array([math.sin(self.yaw) * dist, 4.5, math.cos(self.yaw) * dist], np.float32)
+        # --- bow shock (flashes when the eruption arrives) and the magnetosphere
+        sline = np.linspace(-1.0, 1.0, 25)
+        for plane in (0, 1):
+            off = sline * shock * 1.9
+            xs = EARTH_X - shock + off ** 2 / (2 * shock)
+            pts = np.stack([xs, off if plane == 0 else np.zeros_like(sline), np.zeros_like(sline) if plane == 0 else off], 1)
+            b.polyline(pts, ink * (0.45 + 0.55 * hit))
+        closed, tail, mp = self._mag
+        phis = [spin * 0.6 + i * math.pi / 4 for i in range(4)]
+        squeeze = 1.0 - 0.08 * hit
+        self._verts(b, self._spin_planes(closed * squeeze, phis, EARTH_X), c * (0.6 + 0.4 * hit))
+        self._verts(b, self._spin_planes(tail * squeeze, phis[::2], EARTH_X), c * 0.32)
+        self._verts(b, self._spin_planes(mp * squeeze, (0.0, math.pi / 2), EARTH_X), c * 0.25)
+
+        # aurora ovals: move toward the equator and brighten as Kp rises
+        alat = math.radians(max(55.0, 71.0 - 1.6 * kp))
+        aur = kit.AMBER if kp >= 5 else color
+        ac = np.array([v / 255 for v in aur], np.float32)
+        for hemi in (1.0, -1.0):
+            for lift, kk in ((1.04, 1.0), (1.1, 0.6), (1.17, 0.3)):
+                rr = EARTH_R * lift * math.cos(alat)
+                ring = np.empty((49, 3), np.float32)
+                ring[:, 0] = EARTH_X + rr * self._circ[::2, 0]
+                ring[:, 1] = hemi * EARTH_R * lift * math.sin(alat)
+                ring[:, 2] = rr * self._circ[::2, 1]
+                fl = 0.55 + 0.45 * math.sin(t * 4.0 + lift * 9 + hemi)
+                self._verts(b, np.stack([ring[:-1], ring[1:]], 1).reshape(-1, 3),
+                            ac * kk * fl * min(1.0, 0.4 + kp / 6))
+
+        # L1: where DSCOVR samples the wind before it reaches Earth
+        l1 = np.array([x_hit - 0.45, 0.0, 0.0], np.float32)
+        dm = 0.07
+        diamond = l1 + np.array([[0, dm, 0], [dm, 0, 0], [0, -dm, 0], [-dm, 0, 0]], np.float32)
+        b.polyline(diamond, ink * 0.9, closed=True)
+
         proj = perspective(38, out[0] / out[1], 0.3, 80)
         shift = np.eye(4, dtype=np.float32)
         shift[0, 3] = rect.centerx / out[0] * 2 - 1
         shift[1, 3] = 1 - rect.centery / out[1] * 2
-        self.mvp = shift @ proj @ look_at(eye, target)
+        # roll the view so the Sun-Earth line runs up the diagonal of the narrow scene area
+        roll = np.eye(4, dtype=np.float32)
+        ca, sa = math.cos(ROLL), math.sin(ROLL)
+        roll[0, 0], roll[0, 1], roll[1, 0], roll[1, 1] = ca, -sa, sa, ca
+        self.mvp = shift @ proj @ roll @ look_at(eye, target)
         gl.begin_scene(hi=True, line_width=2.0, clip=rect)
-        # overlays first (sun, wind, shock), then Earth as a small wireframe globe
         self.globe.render(self.mvp, np.eye(4, dtype=np.float32), eye, b, draw_globe=False)
         m = np.eye(4, dtype=np.float32)
         m[:3, :3] *= EARTH_R
         m[0, 3] = EARTH_X
         self.globe.render(self.mvp, m @ rot_y(t * 0.2), eye, None, tint=color)
-        self._standoff = standoff
+        self._geo = {"shock": shock, "ms": ms, "l1": l1, "front": front if phase < 0.8 else None, "hit": hit}
         return True
 
     def _proj(self, p):
@@ -197,12 +349,31 @@ class SpaceWeatherModule(ScreenModule):
         t = app.section_time
         scene, panel = self._rects()
 
-        for label, p, col in (("SUN", (0, -1.35, 0), kit.AMBER), ("EARTH", (EARTH_X, -0.8, 0), kit.INK),
-                              ("BOW SHOCK", (EARTH_X - getattr(self, "_standoff", 1.0), 1.1, 0), kit.dim(color))):
-            sp = self._proj(p)
-            if sp and scene.collidepoint(sp):
-                kit.text(surface, label, sp, col, "xs", "center")
-        kit.text(surface, "NOT TO SCALE", (scene.left + 4, scene.bottom - 16), kit.faint(color), "xs")
+        geo = getattr(self, "_geo", None)
+        if geo:
+            wind = d["wind"]
+            speed = float(wind.get("proton_speed") or 0.0)
+            cls = flare_class(d["xray"][-1] if d["xray"] else None)
+            labels = [("SUN", (1.55, -1.05, 0.0), kit.AMBER, "s"),
+                      ("EARTH", (EARTH_X, -EARTH_R - 0.22, 0.0), kit.INK, "xs"),
+                      ("BOW SHOCK", (EARTH_X - geo["shock"] * 0.6, geo["shock"] * 1.45, 0.0), kit.dim(color), "xs"),
+                      ("L1 // DSCOVR", (float(geo["l1"][0]), -0.22, 0.0), kit.dim(color), "xs"),
+                      (f"FLARE {cls}", (1.0, 1.25, 0.0), kit.AMBER if cls[:1] in "MX" else kit.dim(kit.AMBER), "xs")]
+            for label, p, col, size in labels:
+                sp = self._proj(p)
+                if sp and scene.collidepoint(sp):
+                    kit.text(surface, label, sp, col, size, "center")
+            if geo["hit"] > 0.3:
+                sp = self._proj((EARTH_X - geo["shock"], 0.3, 0.0))
+                if sp and scene.collidepoint(sp) and kit.blink(time.monotonic(), 3.0):
+                    kit.text(surface, "IMPACT", (sp[0], sp[1] - 18), kit.INK, "xs", "center")
+            if speed > 0:
+                days = AU_KM / speed / 86400
+                sp = self._proj((2.0, 1.25, 0.0))
+                if sp and scene.collidepoint(sp):
+                    kit.text(surface, f"SOLAR WIND {speed:.0f} KM/S", sp, color, "xs", "center")
+                    kit.text(surface, f"SUN TO EARTH {days:.1f} DAYS", (sp[0], sp[1] + 13), kit.dim(color), "xs", "center")
+        kit.text(surface, "NOT TO SCALE", (scene.left + 4, scene.top + 2), kit.faint(color), "xs")
 
         body = kit.panel(surface, panel, "SPACE WEATHER", color, t, code="NOAA SWPC")
         if not d["ok"]:
