@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Publish text from stdin to the face's MQTT topic.
+"""Publish text (arguments, or stdin) to the face's MQTT topic.
 
 The voice satellite runs this with each Assist reply (``--synthesize-command``),
-so the face speaks what Assist answers. Broker settings come from
+so the face speaks what Assist answers, and with a fixed text when it hears
+the wake word (``--detection-command``). Broker settings come from
 ``settings/core.yaml`` (``mqtt_host``, ``mqtt_port``, ``mqtt_user``,
 ``mqtt_password``); the topic is ``say_topic`` in ``settings/services/mqtt.yaml``
 or ``sentinel/face/say``.
@@ -27,7 +28,7 @@ def _yaml(path: Path) -> dict:
 
 
 def main() -> int:
-    text = " ".join(sys.stdin.read().split())
+    text = " ".join((" ".join(sys.argv[1:]) if len(sys.argv) > 1 else sys.stdin.read()).split())
     if not text:
         return 0
     core = _yaml(ROOT / "settings" / "core.yaml")

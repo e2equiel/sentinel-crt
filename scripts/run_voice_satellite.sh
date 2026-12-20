@@ -4,7 +4,8 @@
 # Reads the microphone of the camera on top of the TV (audio only, through
 # Frigate's go2rtc restream) and streams it to Home Assistant, which listens
 # for the wake word and runs the Assist pipeline. Each reply text is published
-# to the face (scripts/face_say.py), so the face says what Assist answers.
+# to the face (scripts/face_say.py), so the face says what Assist answers;
+# it says "te escucho" when it hears the wake word.
 #
 # Needs wyoming-satellite in ~/wyoming-satellite/.venv (see docs/modules/face.md).
 # Environment overrides:
@@ -29,4 +30,5 @@ exec "${HOME}/wyoming-satellite/.venv/bin/python" -m wyoming_satellite \
   --mic-command "${MIC}" \
   --mic-command-rate 16000 --mic-command-width 2 --mic-command-channels 1 \
   --mic-volume-multiplier "${GAIN}" \
+  --detection-command "${PY} ${HERE}/face_say.py Te escucho" \
   --synthesize-command "${PY} ${HERE}/face_say.py"
