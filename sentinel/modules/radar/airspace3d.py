@@ -50,6 +50,11 @@ class _Fix:
 
 
 SMOOTH_S = 2.5
+# Framing: the camera aims part of the way from the middle of the scene toward the tracked
+# aircraft, and keeps that aircraft this many pixels inside the map area (home needs less).
+AIM_BIAS = 0.45
+EDGE_SEL_PX = 95
+EDGE_OTHER_PX = 30
 
 
 class Airspace3DView:
@@ -188,7 +193,7 @@ class Airspace3DView:
                 top = float(scene.aircraft_world(sel)[1])
                 goal["ty"] = (home_y + top) / 2 if top > home_y + 3000.0 else goal["ty"]
                 fit = [(0.0, home_y, 0.0), tuple(scene.aircraft_world(sel))]
-                goal["dist"] = max(idle_dist, self._fit_dist(goal, fit, idle_dist))
+                goal["dist"] = max(idle_dist, self._fit_dist(goal, fit, idle_dist, [EDGE_OTHER_PX, EDGE_SEL_PX]))
         else:
             pts = [(0.0, home_y, 0.0)] + [tuple(scene.aircraft_world(ac)) for _, ac in planes]
             p = scene.aircraft_world(sel)
@@ -206,10 +211,16 @@ class Airspace3DView:
                 diff = abs((yaw - cam["yaw"] + math.pi) % (2 * math.pi) - math.pi)
                 if best is None or diff < best[0] - 0.35:  # hysteresis: don't flip sides on noise
                     best = (diff, yaw)
-            goal = {"yaw": best[1], "dist": 13000.0, "tx": cx, "ty": (home_y + float(p[1])) / 2, "tz": cz}
+            py = float(p[1])
+            goal = {"yaw": best[1], "dist": 13000.0,
+                    "tx": cx + (float(p[0]) - cx) * AIM_BIAS,
+                    "ty": (home_y + py) / 2 + (py - home_y) / 2 * AIM_BIAS,
+                    "tz": cz + (float(p[2]) - cz) * AIM_BIAS}
+            sel_i = 1 + next(i for i, (_f, ac) in enumerate(planes) if ac is sel)
+            margins = [EDGE_SEL_PX if i == sel_i else EDGE_OTHER_PX for i in range(len(pts))]
             # fit home and every aircraft inside the map area, altitude included: an airliner at
             # cruise sits 11 km up and a plain horizontal extent leaves it above the frame
-            goal["dist"] = self._fit_dist(goal, pts, 13000.0)
+            goal["dist"] = self._fit_dist(goal, pts, 13000.0, margins)
 
         k = 1.0 - math.exp(-dt / 2.2)
         d = (goal["yaw"] - cam["yaw"] + math.pi) % (2 * math.pi) - math.pi
@@ -226,15 +237,15 @@ class Airspace3DView:
         return np.array([c["tx"] + math.sin(c["yaw"]) * d, c["ty"] + d * 0.55,
                          c["tz"] - math.cos(c["yaw"]) * d], np.float32)
 
-    def _fit_dist(self, goal, pts, lo: float) -> float:
+    def _fit_dist(self, goal, pts, lo: float, margins) -> float:
         """Smallest camera distance (>= lo) that keeps ``pts`` inside the map area with a margin."""
         lens = getattr(self, "_lens", None)
         if lens is None:
             return lo
         pv, rect, (w, h) = lens
-        box = rect.inflate(-70, -60)  # room for the callsign label and the target box
-        x0, x1 = box.left / w * 2 - 1, box.right / w * 2 - 1
-        y0, y1 = 1 - box.bottom / h * 2, 1 - box.top / h * 2
+        m = np.asarray(margins, np.float32)
+        x0, x1 = (rect.left + m) / w * 2 - 1, (rect.right - m) / w * 2 - 1
+        y0, y1 = 1 - (rect.bottom - m) / h * 2, 1 - (rect.top + m) / h * 2
         P = np.c_[np.asarray(pts, np.float32), np.ones(len(pts), np.float32)].T
         target = np.array([goal["tx"], goal["ty"], goal["tz"]], np.float32)
 
