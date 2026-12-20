@@ -128,21 +128,100 @@ class SpaceWeatherModule(ScreenModule):
                 tail.append(np.stack([bez[:-1], bez[1:]], 1))
         y = np.linspace(-1.9, 1.9, 15) * ms  # magnetopause outline
         mp = np.stack([-ms + y ** 2 / (2.4 * ms), y], 1)
+        shock = ms * 1.4  # bow shock: a paraboloid outline in two planes, sunward of Earth
+        off = np.linspace(-1.0, 1.0, 25) * shock * 1.9
+        xs = EARTH_X - shock + off ** 2 / (2 * shock)
+        zero = np.zeros_like(off)
+        bow = []
+        for pts in (np.stack([xs, off, zero], 1), np.stack([xs, zero, off], 1)):
+            bow.append(np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3))
         return (np.concatenate(segs).astype(np.float32), np.concatenate(tail).astype(np.float32),
-                np.stack([mp[:-1], mp[1:]], 1).astype(np.float32))
+                np.stack([mp[:-1], mp[1:]], 1).astype(np.float32), np.concatenate(bow).astype(np.float32))
 
     @staticmethod
     def _spin_planes(seg2d: np.ndarray, phis, x0: float) -> np.ndarray:
         """Rotate 2D meridian segments about the Sun-Earth (x) axis into 3D, flattened to vertices."""
-        out = []
-        for ph in phis:
-            c, s_ = math.cos(ph), math.sin(ph)
-            v = np.empty(seg2d.shape[:2] + (3,), np.float32)
-            v[..., 0] = seg2d[..., 0] + x0
-            v[..., 1] = seg2d[..., 1] * c
-            v[..., 2] = seg2d[..., 1] * s_
-            out.append(v.reshape(-1, 3))
-        return np.concatenate(out)
+        flat = seg2d.reshape(-1, 2)
+        n = len(flat)
+        v = np.empty((len(phis), n, 3), np.float32)
+        v[:, :, 0] = flat[:, 0] + x0
+        ph = np.asarray(phis, np.float32)[:, None]
+        v[:, :, 1] = flat[:, 1] * np.cos(ph)
+        v[:, :, 2] = flat[:, 1] * np.sin(ph)
+        return v.reshape(-1, 3)
+
+    def _build_static(self):
+        """Geometry that never changes, built once so each frame only transforms arrays."""
+        def pairs(pts):
+            return np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3)
+
+        a = np.linspace(0, 2 * np.pi, 37)
+        rings = [pairs(np.stack([np.cos(a) * math.cos(la), np.full_like(a, math.sin(la)), np.sin(a) * math.cos(la)], 1))
+                 for la in np.radians(np.arange(-60, 61, 30))]
+        self._rings = np.concatenate(rings).astype(np.float32)
+        # sun body (spins about y): meridians, then coronal loops; per-vertex loop index and longitude
+        body, idx, lons = [], [], []
+        la = np.linspace(-np.pi / 2, np.pi / 2, 13)
+        for i in range(8):
+            lo = i * np.pi / 4
+            v = pairs(np.stack([np.cos(la) * math.cos(lo), np.sin(la), np.cos(la) * math.sin(lo)], 1))
+            body.append(v); idx.append(np.full(len(v), -1)); lons.append(np.zeros(len(v)))
+        sv = np.linspace(0, math.pi, 17)[:, None]
+        for j, (lat, lon, h) in enumerate(self.loops):
+            lo, la_ = math.radians(lon), math.radians(lat)
+            base = np.array([math.cos(la_) * math.cos(lo), math.sin(la_), math.cos(la_) * math.sin(lo)])
+            side = np.array([-base[2], 0.0, base[0]])
+            side /= np.linalg.norm(side) + 1e-9
+            v = pairs(base * (1 + math.radians(h) * 3.2 * np.sin(sv)) + side * np.cos(sv) * 0.16)
+            body.append(v); idx.append(np.full(len(v), j)); lons.append(np.full(len(v), lon))
+        self._body = np.concatenate(body).astype(np.float32)
+        self._body_loop = np.concatenate(idx)
+        self._body_lon = np.concatenate(lons).astype(np.float32)
+        # limb glow: unit circle (cos, sin, radius) and brightness per vertex
+        ca = np.linspace(0, 2 * np.pi, 49)
+        circ = np.stack([np.cos(ca), np.sin(ca)], 1)
+        self._circ = circ.astype(np.float32)
+        cp = np.stack([circ[:-1], circ[1:]], 1).reshape(-1, 2)
+        gl_, gk = [], []
+        for r, k in ((1.0, 1.0), (1.06, 0.55), (1.16, 0.25)):
+            gl_.append(np.c_[cp, np.full(len(cp), r)]); gk.append(np.full(len(cp), k))
+        self._glow_unit = np.concatenate(gl_).astype(np.float32)
+        self._glow_k = np.concatenate(gk).astype(np.float32)
+        self._cor = self._corona()
+        # active region rings facing Earth (+x), on the surface at latitude 12
+        c0 = np.array([math.cos(math.radians(12)), math.sin(math.radians(12)), 0.0])
+        e1 = np.array([0.0, 0.0, 1.0])
+        e2 = np.cross(c0, e1)
+        t20 = np.linspace(0, 2 * np.pi, 21)
+        ar, ak = [], []
+        for rr in (3.0, 6.0, 9.5):
+            ang = math.radians(rr)
+            pts = (c0 * math.cos(ang) + (np.cos(t20)[:, None] * e1 + np.sin(t20)[:, None] * e2) * math.sin(ang)) * 1.01
+            v = pairs(pts); ar.append(v); ak.append(np.full(len(v), 1 - rr / 14))
+        self._ar = np.concatenate(ar).astype(np.float32)
+        self._ar_k = np.concatenate(ak).astype(np.float32)
+        # eruption shell at unit radius: three cone rings around +x
+        cm, ck = [], []
+        for ang in (9.0, 18.0, 27.0):
+            aa = math.radians(ang)
+            pts = np.stack([np.full(len(circ), math.cos(aa)), math.sin(aa) * circ[:, 0], math.sin(aa) * circ[:, 1]], 1)
+            v = pairs(pts); cm.append(v); ck.append(np.full(len(v), 1.0 - ang / 40.0))
+        self._cme = np.concatenate(cm).astype(np.float32)
+        self._cme_k = np.concatenate(ck).astype(np.float32)
+        # aurora rings: (cos, sin, lift, hemisphere, brightness) per vertex
+        c25 = circ[::2]
+        c25p = np.stack([c25[:-1], c25[1:]], 1).reshape(-1, 2)
+        au = []
+        for hemi in (1.0, -1.0):
+            for lift, kk in ((1.05, 1.0), (1.15, 0.45)):
+                au.append(np.c_[c25p, np.full(len(c25p), lift), np.full(len(c25p), hemi), np.full(len(c25p), kk)])
+        self._aur_unit = np.concatenate(au).astype(np.float32)
+        dm = 0.07
+        dia = np.array([[0, dm, 0], [dm, 0, 0], [0, -dm, 0], [-dm, 0, 0], [0, dm, 0]], np.float32)
+        self._diamond = pairs(dia).astype(np.float32)
+        st = np.array(self.streams)
+        self._st = np.repeat(st, 3, 0)
+        self._st[:, 2] += np.tile(np.arange(3) / 3, len(st))
 
     @staticmethod
     def _verts(b, pts, col_a, col_b=None):
@@ -151,7 +230,7 @@ class SpaceWeatherModule(ScreenModule):
         c = np.empty((n, 7), np.float32)
         c[:, :3] = pts
         if col_b is None:
-            c[:, 3:6] = col_a if np.ndim(col_a) == 1 else col_a
+            c[:, 3:6] = col_a
         else:
             c[0::2, 3:6], c[1::2, 3:6] = col_a, col_b
         c[:, 6] = 1.0
@@ -192,29 +271,28 @@ class SpaceWeatherModule(ScreenModule):
         dist = 9.0
         eye = target + np.array([math.sin(self.yaw) * dist, 2.6, math.cos(self.yaw) * dist], np.float32)
 
-        # --- the Sun: latitude rings, rotating meridians, a glow of rings around the limb
-        spin = t * 0.12
+        # --- the Sun: latitude rings, rotating meridians and loops, a glow of rings around the limb
         if not hasattr(self, "_rings"):
-            a = np.linspace(0, 2 * np.pi, 37)
-            la = np.radians(np.arange(-60, 61, 30))[:, None]
-            ring = np.stack([np.cos(a) * np.cos(la), np.broadcast_to(np.sin(la), (len(la), 37)), np.sin(a) * np.cos(la)], -1)
-            self._rings = np.stack([ring[:, :-1], ring[:, 1:]], 2).reshape(-1, 3).astype(np.float32)
-            self._mer_la = np.linspace(-np.pi / 2, np.pi / 2, 13)
-            ca = np.linspace(0, 2 * np.pi, 49)
-            self._circ = np.stack([np.cos(ca), np.sin(ca)], 1).astype(np.float32)
-            self._cor = self._corona()
+            self._build_static()
+        spin = t * 0.12
         self._verts(b, self._rings, amber * 0.7)
-        lo = (spin + np.arange(8) * np.pi / 4)[:, None]
-        la = self._mer_la
-        mer = np.stack([np.cos(la) * np.cos(lo), np.broadcast_to(np.sin(la), (8, 13)), np.cos(la) * np.sin(lo)], -1)
-        self._verts(b, np.stack([mer[:, :-1], mer[:, 1:]], 2).reshape(-1, 3), amber * 0.45)
-        view = eye / np.linalg.norm(eye)
-        u = np.cross(view, [0.0, 1.0, 0.0]); u /= np.linalg.norm(u)
-        w = np.cross(u, view)
-        circ = self._circ[:, :1] * u + self._circ[:, 1:] * w
-        pairs = np.stack([circ[:-1], circ[1:]], 1).reshape(-1, 3)
-        for r, k in ((1.0, 1.0), (1.06, 0.55), (1.16, 0.25)):
-            self._verts(b, pairs * r + view * 0.05, amber * k)
+        cs, sn = math.cos(spin), math.sin(spin)
+        body = self._body
+        rot = np.empty_like(body)
+        rot[:, 0] = body[:, 0] * cs - body[:, 2] * sn
+        rot[:, 1] = body[:, 1]
+        rot[:, 2] = body[:, 0] * sn + body[:, 2] * cs
+        k = np.where(self._body_loop < 0, 0.45, 0.6 + 0.4 * np.sin(t * 2 + self._body_lon))
+        self._verts(b, rot, k[:, None] * amber)
+        ex, ey, ez = float(eye[0]), float(eye[1]), float(eye[2])
+        n = math.sqrt(ex * ex + ey * ey + ez * ez)
+        vx, vy, vz = ex / n, ey / n, ez / n
+        un = math.hypot(vz, vx)  # u = view x up, w = u x view (written out: np.cross is slow on the Pi)
+        ux, uz = -vz / un, vx / un
+        wx, wy, wz = -uz * vy, uz * vx - ux * vz, ux * vy
+        glow = self._glow_unit[:, :1] * np.array([ux, 0.0, uz], np.float32) + self._glow_unit[:, 1:2] * np.array([wx, wy, wz], np.float32)
+        glow = glow * self._glow_unit[:, 2:3] + np.array([vx, vy, vz], np.float32) * 0.05
+        self._verts(b, glow, self._glow_k[:, None] * amber)
 
         # corona: streamers flickering around the limb, bright at the base, fading outward
         dirs, ln, ph = self._cor
@@ -224,21 +302,9 @@ class SpaceWeatherModule(ScreenModule):
         seg[1::2] = dirs * (1.03 + L)[:, None]
         self._verts(b, seg, amber, amber * 0.08)
 
-        # coronal loops rising off the surface, rotating with it
-        for lat, lon, h in self.loops:
-            lo_ = math.radians(lon) + spin
-            la_ = math.radians(lat)
-            base = np.array([math.cos(la_) * math.cos(lo_), math.sin(la_), math.cos(la_) * math.sin(lo_)])
-            side = np.cross(base, [0.0, 1.0, 0.0])
-            side /= np.linalg.norm(side) + 1e-9
-            s_ = np.linspace(0, math.pi, 17)[:, None]
-            pts = base * (1 + math.radians(h) * 3.2 * np.sin(s_)) + side * np.cos(s_) * 0.16
-            b.polyline(pts, amber * (0.6 + 0.4 * math.sin(t * 2 + lon)))
-
         # active region facing Earth: pulses brighter with the current X-ray flare class
         pulse = 0.5 + 0.5 * math.sin(t * 3.0)
-        for rr in (3.0, 6.0, 9.5):
-            b.surface_circle(12.0, 90.0, rr * (0.9 + 0.2 * pulse), amber * (0.4 + 0.6 * level * (1 - rr / 14)), r=1.01, n=20)
+        self._verts(b, self._ar, (self._ar_k * (0.4 + 0.6 * level * (0.7 + 0.3 * pulse)))[:, None] * amber)
 
         # --- eruption: a shell launched from the active region, travelling at the measured wind speed
         period = CME_PERIOD * min(max(400.0 / speed, 0.5), 1.6)
@@ -247,46 +313,31 @@ class SpaceWeatherModule(ScreenModule):
         front = 1.05 + phase / 0.8 * (x_hit - 1.05)
         if phase < 0.8:
             fade = 1.0 - 0.6 * phase
-            for ang in (9.0, 18.0, 27.0):
-                aa = math.radians(ang)
-                ring = np.empty((49, 3), np.float32)
-                ring[:, 0] = front * math.cos(aa)
-                ring[:, 1] = front * math.sin(aa) * self._circ[:, 0] + 0.2
-                ring[:, 2] = front * math.sin(aa) * self._circ[:, 1]
-                self._verts(b, np.stack([ring[:-1], ring[1:]], 1).reshape(-1, 3),
-                            ink * fade * (1.0 - ang / 40.0))
+            self._verts(b, self._cme * front + np.array([0.0, 0.2, 0.0], np.float32),
+                        (self._cme_k * fade)[:, None] * ink)
         hit = max(0.0, 1.0 - (phase - 0.8) / 0.15) if phase >= 0.8 else 0.0
 
         # --- solar wind: dashes flowing sun -> earth, bent around the bow shock (vectorized)
         flow = speed / 400.0 * 0.2
-        if not hasattr(self, "_st"):
-            st = np.array(self.streams)
-            self._st = np.repeat(st, 3, 0)
-            self._st[:, 2] += np.tile(np.arange(3) / 3, len(st))
         y0, z0, ph0 = self._st[:, 0], self._st[:, 1], self._st[:, 2]
         uu = (ph0 + t * flow) % 1.0
         x = 1.3 + uu * (EARTH_X + 2.0 - 1.3)
-        y, z = y0 * (0.45 + 0.4 * uu), z0 * (0.45 + 0.4 * uu)
+        sc = 0.45 + 0.4 * uu
+        y, z = y0 * sc, z0 * sc
         dx = x - x_hit
         r = np.maximum(np.hypot(y, z), 1e-3)
         lim = shock * 1.05 + np.maximum(dx, 0) * 0.85
         push = np.where((dx > -0.1) & (r < lim), lim / r, 1.0)
-        p0 = np.stack([x, y * push, z * push], 1)
-        p1 = p0 + np.array([0.2, 0.0, 0.0], np.float32)
-        seg = np.empty((len(p0) * 2, 3), np.float32)
-        seg[0::2], seg[1::2] = p0, p1
-        k = (0.25 + 0.45 * np.sin(uu * np.pi))[:, None]
-        cols = np.repeat(k * c, 2, 0)
-        self._verts(b, seg, cols)
+        seg = np.empty((len(x) * 2, 3), np.float32)
+        seg[0::2, 0], seg[0::2, 1], seg[0::2, 2] = x, y * push, z * push
+        seg[1::2] = seg[0::2]
+        seg[1::2, 0] += 0.2
+        k = np.repeat(0.25 + 0.45 * np.sin(uu * np.pi), 2)
+        self._verts(b, seg, k[:, None] * c)
 
         # --- bow shock (flashes when the eruption arrives) and the magnetosphere
-        sline = np.linspace(-1.0, 1.0, 25)
-        for plane in (0, 1):
-            off = sline * shock * 1.9
-            xs = EARTH_X - shock + off ** 2 / (2 * shock)
-            pts = np.stack([xs, off if plane == 0 else np.zeros_like(sline), np.zeros_like(sline) if plane == 0 else off], 1)
-            b.polyline(pts, ink * (0.45 + 0.55 * hit))
-        closed, tail, mp = self._mag
+        closed, tail, mp, bow = self._mag
+        self._verts(b, bow, ink * (0.45 + 0.55 * hit))
         phis = [spin * 0.6 + i * math.pi / 3 for i in range(3)]
         squeeze = 1.0 - 0.08 * hit
         self._verts(b, self._spin_planes(closed * squeeze, phis, EARTH_X), c * (0.6 + 0.4 * hit))
@@ -297,22 +348,18 @@ class SpaceWeatherModule(ScreenModule):
         alat = math.radians(max(55.0, 71.0 - 1.6 * kp))
         aur = kit.AMBER if kp >= 5 else color
         ac = np.array([v / 255 for v in aur], np.float32)
-        for hemi in (1.0, -1.0):
-            for lift, kk in ((1.05, 1.0), (1.15, 0.45)):
-                rr = EARTH_R * lift * math.cos(alat)
-                ring = np.empty((25, 3), np.float32)
-                ring[:, 0] = EARTH_X + rr * self._circ[::2, 0]
-                ring[:, 1] = hemi * EARTH_R * lift * math.sin(alat)
-                ring[:, 2] = rr * self._circ[::2, 1]
-                fl = 0.55 + 0.45 * math.sin(t * 4.0 + lift * 9 + hemi)
-                self._verts(b, np.stack([ring[:-1], ring[1:]], 1).reshape(-1, 3),
-                            ac * kk * fl * min(1.0, 0.4 + kp / 6))
+        ring = self._aur_unit  # columns: cos, sin, lift, hemisphere, brightness
+        rr = EARTH_R * ring[:, 2] * math.cos(alat)
+        pts = np.empty((len(ring), 3), np.float32)
+        pts[:, 0] = EARTH_X + rr * ring[:, 0]
+        pts[:, 1] = ring[:, 3] * EARTH_R * ring[:, 2] * math.sin(alat)
+        pts[:, 2] = rr * ring[:, 1]
+        fl = 0.55 + 0.45 * np.sin(t * 4.0 + ring[:, 2] * 9 + ring[:, 3])
+        self._verts(b, pts, (ring[:, 4] * fl * min(1.0, 0.4 + kp / 6))[:, None] * ac)
 
         # L1: where DSCOVR samples the wind before it reaches Earth
         l1 = np.array([x_hit - 0.45, 0.0, 0.0], np.float32)
-        dm = 0.07
-        diamond = l1 + np.array([[0, dm, 0], [dm, 0, 0], [0, -dm, 0], [-dm, 0, 0]], np.float32)
-        b.polyline(diamond, ink * 0.9, closed=True)
+        self._verts(b, self._diamond + l1, ink * 0.9)
 
         proj = perspective(38, out[0] / out[1], 0.3, 80)
         shift = np.eye(4, dtype=np.float32)
