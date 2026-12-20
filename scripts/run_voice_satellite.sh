@@ -11,6 +11,7 @@
 # Environment overrides:
 #   SENTINEL_VOICE_RTSP   camera stream with audio (default: Frigate go2rtc "ingreso")
 #   SENTINEL_VOICE_GAIN   microphone volume multiplier (default 4)
+#   SENTINEL_VOICE_SND    command that plays the spoken reply (raw 22050 Hz mono s16le; default: discard)
 #   SENTINEL_VOICE_PORT   Wyoming port Home Assistant connects to (default 10700)
 set -eu
 
@@ -22,6 +23,10 @@ PORT="${SENTINEL_VOICE_PORT:-10700}"
 PY="${ROOT}/venv/bin/python"
 [ -x "$PY" ] || PY=python3
 
+# With no sound output the satellite asks Home Assistant to stop the pipeline
+# before text-to-speech, and the reply text never arrives. The TV has no
+# speaker on this path, so the audio is thrown away.
+SND="${SENTINEL_VOICE_SND:-sh -c 'cat >/dev/null'}"
 MIC="ffmpeg -nostdin -loglevel error -rtsp_transport tcp -i ${RTSP} -vn -ac 1 -ar 16000 -f s16le -"
 
 exec "${HOME}/wyoming-satellite/.venv/bin/python" -m wyoming_satellite \
@@ -30,5 +35,6 @@ exec "${HOME}/wyoming-satellite/.venv/bin/python" -m wyoming_satellite \
   --mic-command "${MIC}" \
   --mic-command-rate 16000 --mic-command-width 2 --mic-command-channels 1 \
   --mic-volume-multiplier "${GAIN}" \
+  --snd-command "${SND}" \
   --detection-command "${PY} ${HERE}/face_say.py Te escucho" \
   --synthesize-command "${PY} ${HERE}/face_say.py"
