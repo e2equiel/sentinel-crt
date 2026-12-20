@@ -44,6 +44,7 @@ class FaceModule(ScreenModule):
         self.target = (0.0, 0.0)
         self.person_box = None
         self.person_seen = 0.0
+        self.called_until = 0.0  # an MQTT message keeps the face on screen until then
         self.person_ids: set = set()
         self.present = False
         self.wander_next = 0.0
@@ -102,6 +103,8 @@ class FaceModule(ScreenModule):
         else:
             text, expr = str(payload or ""), None
         self.say(text, expr)
+        if self.speech:
+            self.called_until = time.monotonic() + self.speech.duration + 4.0
 
     def say(self, text: str, expression: Optional[str] = None) -> None:
         text = " ".join(text.split()).upper()[:220]
@@ -121,6 +124,8 @@ class FaceModule(ScreenModule):
             if not was:
                 self._new_face()
                 self.say(self.rng.choice(GREETINGS))
+        elif now < self.called_until:
+            self.report_state("present", metadata={"reason": "speech"}, expires_in=self.called_until - now)
         elif was:
             self.report_state(None)
         if self.speech and self.speech.done(now):
@@ -234,7 +239,7 @@ class FaceModule(ScreenModule):
         y += 22
         kit.text(surface, "DEPTH MODEL", (body.left, y), kit.dim(color), "xs")
         y += 16
-        for i, (lab, val) in enumerate((("CONTOURS", "164"), ("POINTS", "1533"), ("SYMMETRY", "1.000"),
+        for i, (lab, val) in enumerate((("CONTOURS", "164"), ("POINTS", "1533"), ("DOTS", "58"),
                                         ("DONOR FACES", "NONE"))):
             if kit.ease(t, 0.3 + i * 0.12, 0.2) <= 0:
                 break

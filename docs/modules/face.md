@@ -35,6 +35,8 @@ python scripts/trace_face_contours.py .cache-gl/face-proposals/3-contour-lines.j
   mouth follows each letter. Without an explicit expression it is chosen from
   the sentence: apologies → sad, "!"/alerts → surprised, questions/intruders →
   suspicious, "déjame…" → thinking, greetings/confirmations → happy.
+  A message also brings the face on screen while it speaks, even with nobody
+  in front of the TV.
 
 Expressions: neutral, happy, surprised, sad, suspicious, thinking.
 
@@ -54,12 +56,22 @@ config:
 Frigate must have detection **enabled** on that camera.
 
 The MQTT topic is `say_topic` in the mqtt service settings
-(default `sentinel/face/say`). From Home Assistant, an automation can publish
-the Assist reply there:
+(default `sentinel/face/say`). From Home Assistant, a script can ask an Assist
+agent and publish its reply there:
 
 ```yaml
-action: mqtt.publish
-data:
-  topic: sentinel/face/say
-  payload: "{{ reply }}"
+alias: Sentinel face
+fields:
+  texto: {name: Texto, required: true, selector: {text: {}}}
+sequence:
+  - action: conversation.process
+    data:
+      agent_id: conversation.openai_conversation
+      language: es
+      text: "{{ texto }}"
+    response_variable: assist
+  - action: mqtt.publish
+    data:
+      topic: sentinel/face/say
+      payload: "{{ assist.response.speech.plain.speech }}"
 ```
