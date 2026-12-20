@@ -96,5 +96,5 @@ sudo systemctl enable --now sentinel-voice
 
 Home Assistant finds the satellite through zeroconf (Wyoming Protocol,
 port 10700). Give it a pipeline with a wake word: the "Sentinel" pipeline
-uses openWakeWord "hey jarvis", OpenAI and the cloud speech-to-text in
+uses openWakeWord "okay nabu" (easy to say in Spanish), OpenAI and the cloud speech-to-text in
 es-AR. Set `SENTINEL_VOICE_GAIN` if the camera microphone is too quiet.
