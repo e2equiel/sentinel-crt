@@ -119,6 +119,8 @@ class EonetView:
             self.globe = Globe(gl.ctx, color)
         self.globe_rect = rect
         ev = self.located(events)
+        if ev:  # the feed refreshes in the background and can shrink between frames
+            self.sel %= len(ev)
         t = time.monotonic()
 
         c = [v / 255 for v in color]
@@ -192,6 +194,7 @@ class EonetView:
         if not ev:
             kit.text(surface, kit.typed("AWAITING EONET FEED...", t, 0.5), (cr.centerx + 80, cr.centery), color, "m", "center")
             return
+        self.sel %= len(ev)
         e, lat, lon = ev[self.sel]
         size = surface.get_size()
         tip = self.screen_of(lat, lon, 1.18, size)

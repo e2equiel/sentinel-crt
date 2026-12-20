@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import time
+import traceback
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Optional
 
@@ -249,7 +250,14 @@ class ModuleManager:
         module = self._modules.get(self.current_screen)
         if module is None:
             return
-        module.render(surface)
+        try:
+            module.render(surface)
+        except Exception as exc:  # one broken screen must not take the whole display down
+            key = (self.current_screen, repr(exc))
+            if key != getattr(self, "_last_render_error", None):
+                self._last_render_error = key
+                print(f"[ModuleManager] render failed for '{self.current_screen}':")
+                traceback.print_exc()
 
     def render_gl(self, gl: Any) -> bool:
         """Let the active module draw its optional 3D layer. Returns True if it did."""
