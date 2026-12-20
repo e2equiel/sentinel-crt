@@ -5,7 +5,8 @@
 # Frigate's go2rtc restream) and streams it to Home Assistant, which listens
 # for the wake word and runs the Assist pipeline. Each reply text is published
 # to the face (scripts/face_say.py), so the face says what Assist answers;
-# it says "te escucho" when it hears the wake word.
+# it says "te escucho" when it hears the wake word and "no te entendí"
+# when the pipeline fails (usually no words recognized).
 #
 # Needs wyoming-satellite in ~/wyoming-satellite/.venv (see docs/modules/face.md).
 # Environment overrides:
@@ -37,4 +38,5 @@ exec "${HOME}/wyoming-satellite/.venv/bin/python" -m wyoming_satellite \
   --mic-volume-multiplier "${GAIN}" \
   --snd-command "${SND}" \
   --detection-command "${PY} ${HERE}/face_say.py Te escucho" \
+  --error-command "${PY} ${HERE}/face_say.py No te entendí" \
   --synthesize-command "${PY} ${HERE}/face_say.py"
