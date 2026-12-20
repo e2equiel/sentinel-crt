@@ -98,13 +98,20 @@ class FaceModule(ScreenModule):
             self.person_seen = time.monotonic()
 
     def _on_say(self, payload) -> None:
+        hold = 0.0
         if isinstance(payload, dict):
             text, expr = str(payload.get("text") or ""), payload.get("expression")
+            try:
+                hold = max(0.0, min(60.0, float(payload.get("hold") or 0)))
+            except (TypeError, ValueError):
+                hold = 0.0
         else:
             text, expr = str(payload or ""), None
         self.say(text, expr)
         if self.speech:
-            self.called_until = time.monotonic() + self.speech.duration + 4.0
+            # each message replaces the previous deadline: "hold" keeps the face up
+            # while a reply is on its way, and the reply then sets its own
+            self.called_until = time.monotonic() + max(self.speech.duration + 4.0, hold)
 
     def say(self, text: str, expression: Optional[str] = None) -> None:
         text = " ".join(text.split()).upper()[:220]

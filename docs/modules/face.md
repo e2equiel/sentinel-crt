@@ -31,12 +31,13 @@ python scripts/trace_face_contours.py .cache-gl/face-proposals/3-contour-lines.j
 - **Follows with its gaze.** The person box's horizontal position turns the
   head and eyes; the eyes lead, the head follows slowly.
 - **Speaks.** Text published on MQTT `sentinel/face/say` (plain text, or JSON
-  `{"text": "...", "expression": "happy"}`) is typed out as subtitles while the
+  `{"text": "...", "expression": "happy", "hold": 20}`) is typed out as subtitles while the
   mouth follows each letter. Without an explicit expression it is chosen from
   the sentence: apologies → sad, "!"/alerts → surprised, questions/intruders →
   suspicious, "déjame…" → thinking, greetings/confirmations → happy.
   A message also brings the face on screen while it speaks, even with nobody
-  in front of the TV.
+  in front of the TV; `hold` keeps it there for at least that many seconds,
+  until the next message (the voice satellite uses it while Assist thinks).
 
 Expressions: neutral, happy, surprised, sad, suspicious, thinking.
 

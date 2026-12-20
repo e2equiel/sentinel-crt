@@ -37,6 +37,6 @@ exec "${HOME}/wyoming-satellite/.venv/bin/python" -m wyoming_satellite \
   --mic-command-rate 16000 --mic-command-width 2 --mic-command-channels 1 \
   --mic-volume-multiplier "${GAIN}" \
   --snd-command "${SND}" \
-  --detection-command "${PY} ${HERE}/face_say.py Te escucho" \
+  --detection-command "${PY} ${HERE}/face_say.py --hold 20 Te escucho" \
   --error-command "${PY} ${HERE}/face_say.py No te entendí" \
   --synthesize-command "${PY} ${HERE}/face_say.py"
