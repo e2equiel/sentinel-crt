@@ -713,7 +713,7 @@ create_systemd_service() {
         printf 'ExecStartPre=/bin/mkdir -p %s\n' "${runtime_dir}"
         printf 'ExecStartPre=/bin/chown %s:%s %s\n' "${TARGET_USER}" "${TARGET_USER}" "${runtime_dir}"
         echo "ExecStart=${exec_start}"
-        echo "Restart=on-failure"
+        echo "Restart=always"
         echo "RestartSec=5"
         echo
         echo "[Install]"
