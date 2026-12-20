@@ -83,7 +83,9 @@ The face can answer by voice through a Wyoming satellite on the Pi. It hears
 through the microphone of the camera on top of the TV: ffmpeg reads only the
 audio of Frigate's go2rtc restream. Home Assistant listens for the wake word
 and runs the Assist pipeline. The satellite publishes each reply to the face
-with `scripts/face_say.py`.
+with `scripts/face_say.py` and plays the spoken reply on the TV through HDMI
+(the HDMI to composite converter carries the sound; `SENTINEL_VOICE_SND_DEVICE`
+picks another ALSA device).
 
 Install on the Pi:
 
